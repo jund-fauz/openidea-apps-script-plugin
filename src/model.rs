@@ -7,6 +7,7 @@ use std::rc::Rc;
 use openidea_plugin::{Position, Range};
 
 use crate::ast::{FnKind, Id, Keyword, Kind, Tree};
+use crate::jsdoc::{self, TypeExpr};
 use crate::parse;
 
 /// Replaces the bytes `start..end`.
@@ -49,6 +50,9 @@ pub struct File {
     pub free: HashSet<String>,
     /// Bindings assigned after their declaration.
     pub reassigned: HashSet<Id>,
+    /// Classes, interfaces and type aliases by name, with the namespaces around it.
+    pub types: HashMap<String, Vec<Id>>,
+    pub typedefs: HashMap<String, TypeExpr>,
     lines: Vec<u32>,
 }
 
@@ -63,6 +67,8 @@ impl File {
             imports: Vec::new(),
             free: HashSet::new(),
             reassigned: HashSet::new(),
+            types: HashMap::new(),
+            typedefs: HashMap::new(),
         };
         for id in file.tree.ids() {
             if let Kind::Binding(name) = file.tree.kind(id) {
@@ -79,6 +85,7 @@ impl File {
             }
         }
         file.imports = file.find_imports();
+        file.find_types();
         Some(file)
     }
 
@@ -140,6 +147,30 @@ impl File {
             Some(Kind::Assign { target, .. }) => *target == ident,
             Some(Kind::Unary { op, .. }) => matches!(*op, "++" | "--"),
             _ => false,
+        }
+    }
+
+    fn find_types(&mut self) {
+        let t = &self.tree;
+        for id in t.ids() {
+            let name = match t.kind(id) {
+                Kind::Interface { name, .. } | Kind::TypeAlias { name, .. } => name.clone(),
+                Kind::Class { name: Some(name), .. } => t.name(*name).unwrap_or_default().to_owned(),
+                _ => continue,
+            };
+            let mut full = name;
+            for up in t.ancestors(id) {
+                if let Kind::Namespace { name, .. } = t.kind(up) {
+                    full = format!("{name}.{full}");
+                }
+            }
+            self.types.entry(full).or_default().push(id);
+        }
+        for c in t.comments.iter().filter(|c| c.jsdoc) {
+            let doc = &t.text[c.start as usize..c.end as usize];
+            if doc.contains("@typedef") {
+                self.typedefs.extend(jsdoc::typedefs(doc));
+            }
         }
     }
 

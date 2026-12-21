@@ -1,9 +1,12 @@
 //! Google Apps Script support: an environment per project, libraries, and the code insight they need.
 
 mod ast;
+mod checks;
 mod hints;
 mod imports;
+mod jsdoc;
 mod model;
 mod parse;
+mod types;
 #[cfg(test)]
 mod tests;

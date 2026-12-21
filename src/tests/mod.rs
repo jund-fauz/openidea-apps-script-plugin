@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use crate::model::{Edit, File, Library, World};
 
+mod checks;
 mod hints;
 mod imports;
 
