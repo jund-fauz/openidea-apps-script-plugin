@@ -72,7 +72,6 @@ fn the_environment_is_toggled_per_project() {
     let host = host();
     let mut main = enabled(&host);
     assert!(said(&host, "Apps Script Environment Enabled", "Active libraries: google-apps-script, MASTER"));
-    assert!(!said(&host, "Apps Script Environment", "types were not found"));
     let status = |h: &MockHost| h.status_items()["environment"].clone();
     assert_eq!(status(&host).text, "GAS: ON (2)");
     assert!(status(&host).tooltip.unwrap().contains("Active: google-apps-script, MASTER"));
@@ -170,6 +169,7 @@ fn a_new_instance_picks_up_where_the_last_one_stopped() {
     drop(enabled(&host));
     let mut main = Main::default();
     main.activate(&host.context("internal-tools.apps-script")).unwrap();
+    assert!(host.timers().contains_key("start"));
     event(&mut main, &host, Event::Timer("start".into()));
     let path = open(&mut main, &host, "Kode.js", "response(1)");
     assert_eq!(host.diagnostics()[&path].len(), 1);
@@ -259,6 +259,34 @@ fn jsconfig_is_only_written_after_a_yes() {
     // turning the environment off takes the types away
     run(&mut main, &host, "disable", None);
     assert!(!generated(&base).contains("MASTER.js"));
+}
+
+#[test]
+fn types_come_with_the_plugin() {
+    let host = MockHost::install().with_capabilities(&CAPABILITIES);
+    host.set_declared_commands(&COMMANDS);
+    host.set_project_root(Some(ROOT));
+    let mut main = Main::default();
+    run(&mut main, &host, "enable", None);
+    // nothing is missing: the only offer is to connect the types to the editor
+    assert!(titles(&host).iter().all(|(level, ..)| *level == NotificationLevel::Info));
+    let action = host.notifications_with_actions().last().unwrap().actions[0].clone();
+    host.answer_next_prompt(Some(&["true"]));
+    run(&mut main, &host, &action.command, action.argument.as_deref());
+    let config: serde_json::Value = serde_json::from_str(&read(&host, "jsconfig.json").unwrap()).unwrap();
+    let base = config["extends"].as_str().unwrap().to_owned();
+    let generated: serde_json::Value =
+        serde_json::from_str(&openidea_plugin::host::fs::read_file(&base).unwrap()).unwrap();
+    let name = crate::typings::BUNDLED_NAME;
+    assert!(generated["files"].as_array().unwrap().iter().any(|f| f == name), "{generated}");
+    let copy = format!("{}/{name}", base.rsplit_once('/').unwrap().0);
+    assert!(openidea_plugin::host::fs::read_file(&copy).unwrap().contains("declare var SpreadsheetApp"));
+
+    // once connected, there is nothing left to offer
+    let offers = host.notifications_with_actions().len();
+    run(&mut main, &host, "disable", None);
+    run(&mut main, &host, "enable", None);
+    assert_eq!(host.notifications_with_actions().len(), offers);
 }
 
 #[test]

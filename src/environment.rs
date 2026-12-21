@@ -8,6 +8,7 @@ use openidea_plugin::{Error, Project, host};
 use serde::{Deserialize, Serialize};
 
 use crate::model::{File, Library};
+use crate::typings;
 
 const LIBRARIES: &str = "libraries";
 const PROJECT: &str = "project:";
@@ -202,9 +203,28 @@ pub fn has_base_types(project: &Project) -> bool {
     project.exists(BASE_INDEX).unwrap_or(false)
 }
 
-/// The declarations `@types/google-apps-script` refers to, for the names of its types.
+/// Puts the types that come with the plugin where the language server can read them.
+pub fn write_bundled_types(folder: &str) {
+    let path = format!("{folder}/{}", typings::BUNDLED_NAME);
+    if host::fs::stat(&path).is_ok_and(|s| s.size == typings::BUNDLED.len() as u64) {
+        return;
+    }
+    if let Err(e) = host::fs::write_file(&path, typings::BUNDLED) {
+        host::log(openidea_plugin::LogLevel::Warn, &format!("{path}: {e}"));
+    }
+}
+
+fn bundled_types() -> Vec<Rc<File>> {
+    thread_local! {
+        static FILE: Option<Rc<File>> = File::parse(typings::BUNDLED_NAME, typings::BUNDLED).map(Rc::new);
+    }
+    FILE.with(|f| f.iter().cloned().collect())
+}
+
+/// The declarations `@types/google-apps-script` refers to, for the names of its types. The
+/// project's own copy comes first.
 pub fn read_base_types(project: &Project) -> Vec<Rc<File>> {
-    let Ok(index) = project.read_file(BASE_INDEX) else { return Vec::new() };
+    let Ok(index) = project.read_file(BASE_INDEX) else { return bundled_types() };
     let folder = BASE_INDEX.trim_end_matches("index.d.ts");
     let referred = index.lines().filter_map(|l| l.trim().strip_prefix("/// <reference path=\"")?.split('"').next());
     referred.filter_map(|name| read_script(project, &format!("{folder}{name}"))).map(Rc::new).collect()

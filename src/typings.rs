@@ -14,6 +14,11 @@ use crate::types::Ty;
 /// Generated files by name.
 pub type Files = BTreeMap<String, String>;
 
+/// The copy of the types that comes with the plugin (`assets/bundle-types.py`). The version is in
+/// the name, so that a newer copy doesn't have to be compared with an older one.
+pub const BUNDLED_NAME: &str = "google-apps-script.2.0.19.d.ts";
+pub const BUNDLED: &str = include_str!("../assets/google-apps-script.d.ts");
+
 /// Where TypeScript finds the types of Apps Script itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BaseTypes {
@@ -21,7 +26,10 @@ pub enum BaseTypes {
     Project,
     /// The `index.d.ts` of a copy elsewhere.
     File(String),
-    Missing,
+    /// The copy that comes with the plugin, next to the generated files.
+    Bundled,
+    /// The environment is off.
+    None,
 }
 
 pub fn base_name(key: &str) -> String {
@@ -50,8 +58,10 @@ pub fn generate(world: World<'_>, key: &str, types: &BaseTypes) -> Files {
     }
     files.insert(format!("{key}.globals.d.ts"), globals(world));
     let mut names: Vec<&str> = files.keys().map(String::as_str).collect();
-    if let BaseTypes::File(path) = types {
-        names.push(path);
+    match types {
+        BaseTypes::File(path) => names.push(path),
+        BaseTypes::Bundled => names.push(BUNDLED_NAME),
+        BaseTypes::Project | BaseTypes::None => {}
     }
     let packages: &[&str] = if *types == BaseTypes::Project { &["google-apps-script"] } else { &[] };
     let base = json!({

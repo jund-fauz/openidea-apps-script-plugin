@@ -17,11 +17,11 @@ use crate::{checks, completion, hints, imports};
 
 const STATUS: &str = "environment";
 const START: &str = "start";
+/// The host refuses shorter timers.
+const START_DELAY_MS: u32 = 250;
 const TYPE_DELAY_MS: u32 = 300;
 /// A status item menu has at most 64 entries.
 const MAX_MENU_LIBRARIES: usize = 50;
-const NO_TYPES: &str = "The Apps Script types were not found, so SpreadsheetApp and the like are unknown to the editor. \
-Run `npm install --save-dev @types/google-apps-script` in the project, or set their path in the plugin's settings.";
 
 #[derive(Default)]
 struct State {
@@ -203,7 +203,10 @@ impl Main {
     fn write_typings(&self, project: &Project, root: &str, state: &State) {
         let Ok(folder) = host::fs::plugin_dir().map(|d| slashes(&d)) else { return };
         let Some(empty) = File::parse("", "") else { return };
-        let types = if state.config.enabled { base_types(project) } else { BaseTypes::Missing };
+        let types = if state.config.enabled { base_types(project) } else { BaseTypes::None };
+        if types == BaseTypes::Bundled {
+            env::write_bundled_types(&folder);
+        }
         for (name, text) in typings::generate(state.world(&empty), &key_of(root), &types) {
             env::write_changed(&format!("{folder}/{name}"), &text);
         }
@@ -247,9 +250,6 @@ impl Main {
                 Err(e) => return Err(e),
             }
         }
-        if base_types(project) == BaseTypes::Missing {
-            warn(title, NO_TYPES, &[]);
-        }
         let mut config = env::project_config(&root);
         config.typed = true;
         env::save_project(&root, &config)?;
@@ -278,10 +278,16 @@ impl Main {
         } else {
             ("Apps Script Environment Disabled", "Disabled", with_base(&before))
         };
-        info(title, &format!("{label} libraries: {names}"));
-        if on && base_types(project) == BaseTypes::Missing {
-            warn("Apps Script Environment", NO_TYPES, &[]);
+        let body = format!("{label} libraries: {names}");
+        if on && !config.typed {
+            // the language server only takes types from a configuration file
+            let body = format!("{body}\nFor completion and types of SpreadsheetApp and the like, create a jsconfig.json.");
+            let actions = [NotificationAction::new("Create jsconfig.json...", "create-jsconfig")];
+            if host::notify_with_actions(NotificationLevel::Info, title, &body, &actions).is_ok() {
+                return Ok(());
+            }
         }
+        info(title, &body);
         Ok(())
     }
 
@@ -526,7 +532,7 @@ fn base_types(project: &Project) -> BaseTypes {
         Some(path) if path.ends_with(".d.ts") => BaseTypes::File(path),
         Some(folder) => BaseTypes::File(format!("{folder}/index.d.ts")),
         None if env::has_base_types(project) => BaseTypes::Project,
-        None => BaseTypes::Missing,
+        None => BaseTypes::Bundled,
     }
 }
 
@@ -597,7 +603,7 @@ impl Plugin for Main {
         let options = SubscriptionOptions { globs, debounce_ms: Some(TYPE_DELAY_MS) };
         let _ = host::subscribe_paths_with_options("document-changed", &options);
         // reading the projects may take longer than an activation or a provider call has
-        let _ = host::schedule(START, 1);
+        let _ = host::schedule(START, START_DELAY_MS);
         Ok(())
     }
 

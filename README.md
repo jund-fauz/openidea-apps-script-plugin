@@ -11,8 +11,8 @@ Google Apps Script support, switched on per project. The counterpart of the JetB
 2. **Tools > Enable Apps Script Environment**, or click `GAS` in the status bar. Its menu also switches single
    libraries.
 3. Optional: **Create jsconfig.json for Apps Script...**, so that the JavaScript language server knows Apps Script,
-   the libraries' types and the globals of other files. Install the types first:
-   `npm install --save-dev @types/google-apps-script`, or set their folder in Settings > Plugins.
+   the libraries' types and the globals of other files. The Apps Script types come with the plugin; a copy in the
+   project's `node_modules`, or a folder set in Settings > Plugins, is used instead if there is one.
 
 `.gs` files need to be mapped to JavaScript in Settings > File Types.
 
@@ -41,7 +41,8 @@ points to a folder on this computer: don't commit it. Generated files and librar
 
 ```bash
 cargo test
-tests/typescript.sh <typescript package> <@types/google-apps-script>   # generated types, in real TypeScript
+tests/typescript.sh <typescript package> [<@types/google-apps-script>]   # generated types, in real TypeScript
+python assets/bundle-types.py <@types/google-apps-script>   # update the types; then change BUNDLED_NAME
 cargo test --release speed -- --ignored --nocapture
 openidea-plugin build && openidea-plugin pack
 ```

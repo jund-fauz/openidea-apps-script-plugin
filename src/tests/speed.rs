@@ -30,6 +30,12 @@ fn speed_of_a_large_project() {
         (0..5).for_each(|_| run());
         println!("{name}: {:?}", start.elapsed() / 5);
     };
+    time("bundled types", &mut || {
+        let types = super::file("/types.d.ts", crate::typings::BUNDLED);
+        assert!(types.tree.ids().count() > 1000);
+    });
+    let types = super::file("/types.d.ts", crate::typings::BUNDLED);
+    println!("{} nodes of {} bytes", types.tree.ids().count(), size_of::<crate::ast::Node>());
     println!("{} lines", source.lines().count());
     let text = format!("{source}libraryFun");
     let context =

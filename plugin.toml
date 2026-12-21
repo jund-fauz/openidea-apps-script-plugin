@@ -1,10 +1,10 @@
 id = "internal-tools.apps-script"
 name = "Apps Script Environment"
-version = "0.1.0"
+version = "0.2.0"
 description = "Google Apps Script support per project: libraries with completion, automatic imports and checks, spreadsheet hints, and JSDoc string enums."
 authors = ["Internal Tools"]
 categories = ["tools"]
-change-notes = "0.1.0: first version, ported from the JetBrains plugin Apps Script Environment."
+change-notes = "0.2.0: the Apps Script types come with the plugin, so nothing has to be installed in a project; projects are read right after the start. 0.1.0: first version, ported from the JetBrains plugin Apps Script Environment."
 engines.openidea = "^1.25"
 wasm = "dist/plugin.wasm"
 activation = ["on-startup-finished"]

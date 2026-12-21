@@ -3,7 +3,7 @@
     "baseTypes": {
       "type": "string",
       "title": "Apps Script types",
-      "description": "Folder of @types/google-apps-script, for the generated jsconfig.json. Leave empty to use the one in the project's node_modules.",
+      "description": "Folder of @types/google-apps-script, for the generated jsconfig.json. Leave empty to use the one in the project's node_modules, or else the one that comes with the plugin.",
       "default": ""
     },
     "missing-library-import": {

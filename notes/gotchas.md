@@ -8,6 +8,7 @@
 - **Code action `source.organizeImports` harus membawa edit langsung.** Action yang hanya berisi `data` dilewati oleh Optimize Imports.
 - **MockHost hanya menganggap path berawalan `/` sebagai absolut** di `add_file`/`find_files`; root `D:/…` membuat berkas tidak ketemu. Di tes pakai `/work/...`. Path Windows karena itu tidak diuji oleh MockHost.
 - **Berkas dengan path relatif di MockHost dimiliki semua proyek.** Pakai path absolut kalau tes punya lebih dari satu proyek.
+- **`host::schedule` di bawah 250 ms gagal**, dan `let _ =` menyembunyikannya: 0.1.0 tidak pernah membaca proyek saat start.
 
 ## Parser oxc 0.163
 

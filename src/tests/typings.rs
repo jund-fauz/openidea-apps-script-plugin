@@ -2,7 +2,7 @@
 
 use super::checks::{REQUESTS, requests};
 use super::{Fixture, file};
-use crate::typings::{BaseTypes, generate, jsconfig};
+use crate::typings::{BUNDLED, BUNDLED_NAME, BaseTypes, generate, jsconfig};
 
 const LIBRARY: &str = "class Storage {
   /**
@@ -63,7 +63,7 @@ fn other_declarations_of_a_library_are_kept() {
     let files = vec![file("/lib/a.js", "function a() {}"), file("/lib/index.d.ts", dts)];
     f.libraries = vec![std::rc::Rc::new(crate::model::Library::new("MASTER", files))];
     let any = file("/project/A.js", "");
-    let files = generate(f.world(&any), "p1", &BaseTypes::Missing);
+    let files = generate(f.world(&any), "p1", &BaseTypes::None);
     assert!(files["p1.MASTER.0.d.ts"].contains("interface Extra"));
     assert!(!files["p1.MASTER.0.d.ts"].contains("typeof globalThis"));
 }
@@ -84,7 +84,9 @@ fn write_for_typescript() {
     let out = std::env::var("TYPINGS_OUT").expect("TYPINGS_OUT");
     let f = fixture();
     let any = file("/project/A.js", "");
-    for (name, text) in generate(f.world(&any), "p1", &BaseTypes::Project) {
+    let types = if std::env::var("TYPINGS_BUNDLED").is_ok() { BaseTypes::Bundled } else { BaseTypes::Project };
+    std::fs::write(format!("{out}/{BUNDLED_NAME}"), BUNDLED).unwrap();
+    for (name, text) in generate(f.world(&any), "p1", &types) {
         std::fs::write(format!("{out}/{name}"), text).unwrap();
     }
     std::fs::write(format!("{out}/jsconfig.json"), jsconfig(&format!("{out}/p1.base.json"), &[])).unwrap();

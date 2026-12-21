@@ -10,8 +10,9 @@
 
 | No. | Judul | Status |
 | --- | --- | --- |
-| [0001](decisions/0001-arsitektur-port-openidea.md) | Arsitektur port, sumber kecerdasan JS/TS, dan tabel kesetaraan | Berlaku |
+| [0001](decisions/0001-arsitektur-port-openidea.md) | Arsitektur port, sumber kecerdasan JS/TS, dan tabel kesetaraan | Berlaku; sumber tipe dasar diubah oleh 0002 |
+| [0002](decisions/0002-tipe-dibawa-plugin.md) | Tipe Apps Script dibawa plugin | Berlaku |
 
 ## Jurnal
 
-- [2026-12-21](journal/2026-12-21.md): port pertama, 0.1.0
+- [2026-12-21](journal/2026-12-21.md): port pertama, 0.1.0; tipe dibawa plugin, 0.2.0
