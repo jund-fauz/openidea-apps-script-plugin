@@ -72,7 +72,6 @@ fn names_in_scope_are_not_offered() {
         "const { response } = MASTER\nresp|",
         "function f(response) { resp| }",
         "function f() {\n  const response = 1\n  return resp|\n}",
-        "MASTER.resp|",
         "a.resp|",
         "const resp| = 1",
         "const { resp| } = MASTER",
@@ -87,9 +86,13 @@ fn names_in_scope_are_not_offered() {
     }
     assert!(offers(&f, "const { response: send } = MASTER\nresp|", "response"));
     assert!(offers(&f, "`${resp|}`", "response"));
-    assert!(!offers(&Fixture::master(LIBRARY).with("Other.js", "const { response } = MASTER"), "resp|", "response"));
+    let f_imported = Fixture::master(LIBRARY).with("Other.js", "const { response } = MASTER");
+    let list = run(&f_imported, "resp|", false).1;
+    let found: Vec<_> = list.items.iter().filter(|i| i.label == "response").collect();
+    assert!(found.len() == 1 && found[0].additional_edits.is_empty());
     let nested = "function g() {\n  const RESP_MAX = 1\n  function response() {}\n}";
     let f = Fixture::master(LIBRARY).with("Other.js", nested);
+    assert!(offers(&f, "g|", "g") && !run(&f, "g|", true).1.items.iter().any(|i| i.label == "g"));
     assert!(offers(&f, "resp|", "response") && offers(&f, "RESP_|", "RESP_MAX"));
 }
 
@@ -164,6 +167,14 @@ fn an_existing_key_is_replaced() {
     let text = request_text("addRequests(prots.map(prot => ({ d|ddRange: { sheetId: 1 } })))");
     let after = accepted(&requests(), &text, "deleteRange");
     assert!(after.contains("({ deleteRange: { sheetId: 1 } })"), "{after}");
+}
+
+#[test]
+fn members_of_a_library_need_no_import() {
+    let f = Fixture::master(LIBRARY);
+    assert_eq!(accepted(&f, "MASTER.resp|", "response"), "MASTER.response");
+    assert!(run(&f, "MASTER.resp|", true).1.items.is_empty());
+    assert!(!offers(&f, "a.MASTER.resp|", "response"));
 }
 
 #[test]

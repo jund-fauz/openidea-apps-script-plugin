@@ -4,13 +4,13 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use openidea_plugin::TextEdit;
+use openidea_plugin::{Location, TextEdit};
 use openidea_plugin::providers::{CompletionItem, CompletionKind, CompletionList};
 
 use crate::ast::{Id, Kind};
 use crate::imports;
-use crate::model::{Def, File, Library, SymbolKind, World};
-use crate::types::Ty;
+use crate::model::{Def, File, Library, Symbol, SymbolKind, World, class_of, function_of};
+use crate::types::{Ty, union};
 
 const PLACEHOLDER: &str = "__caret__";
 /// Above this many names the list is cut to those that match what is typed.
@@ -58,11 +58,76 @@ pub fn complete(context: &Context<'_>, text: &str, caret: usize) -> CompletionLi
     // after a dot, or where a name is declared
     let before = text[..start].trim_end();
     let after_dot = before.ends_with('.') && !before.ends_with("...");
+    let object = before.trim_end_matches('.');
+    let object = &object[object.rfind(|c| !is_word(c) && c != '.').map_or(0, |i| i + 1)..];
+    if after_dot
+        && !context.typed
+        && file.lookup(object, node).is_none()
+        && let Some(library) = world.library(object)
+    {
+        let members = library.symbols.iter().map(|(name, symbol)| symbol_item(library, name, symbol));
+        return members.collect::<Vec<_>>().into();
+    }
     if after_dot || matches!(t.kind(node), Kind::Binding(_) | Kind::Name(_) | Kind::Num(_) | Kind::ObjectPattern { .. })
     {
         return CompletionList::default();
     }
-    library_names(world, node, text, start, caret)
+    let mut list = library_names(world, node, text, start, caret);
+    if !context.typed {
+        list.items.extend(globals(world, node));
+    }
+    list
+}
+
+/// Names other files of the project declare. Without the plugin's jsconfig.json the language
+/// server takes each file for a module of its own.
+fn globals(world: World<'_>, at: Id) -> Vec<CompletionItem> {
+    let mut names: BTreeMap<&str, CompletionItem> = BTreeMap::new();
+    for file in world.others() {
+        for (name, id) in file.globals() {
+            if world.file.lookup(name, at).is_some() {
+                continue;
+            }
+            let kind = if function_of(&file.tree, id).is_some() {
+                CompletionKind::Function
+            } else if class_of(&file.tree, id).is_some() {
+                CompletionKind::Class
+            } else {
+                CompletionKind::Variable
+            };
+            let mut item = CompletionItem::new(name, kind);
+            item.detail = file.path.rsplit('/').next().map(str::to_owned);
+            names.entry(name).or_insert(item);
+        }
+    }
+    names.into_values().collect()
+}
+
+/// Where the library name, or the global of another file, at the offset is declared.
+pub fn definition(world: World<'_>, offset: u32) -> Option<Location> {
+    let t = &world.file.tree;
+    let node = innermost(world.file, offset);
+    let parent = t.parent(node)?;
+    let at = match (t.kind(node), t.kind(parent)) {
+        (Kind::Name(_), Kind::Dot { name, .. }) if *name == node => parent,
+        (Kind::Ident(_), _) => node,
+        // a name in `const { name } = MASTER`
+        (Kind::Name(_) | Kind::Binding(_), Kind::PatternProp { value, .. }) => {
+            let (library, name) = world.file.imported(*value)?;
+            return Some(location(world.library(library)?.definition(name)?));
+        }
+        _ => return None,
+    };
+    let missing = || {
+        let name = t.ident(at).filter(|_| world.file.local(at).is_none())?;
+        world.libraries.iter().find_map(|l| l.definition(name))
+    };
+    let found = world.resolve(Def { file: world.file, id: at }).or_else(missing)?;
+    (found.file.path != world.file.path).then(|| location(found))
+}
+
+fn location(def: Def<'_>) -> Location {
+    Location { path: def.file.path.clone(), range: def.file.node_range(def.id) }
 }
 
 /// The document as a tree, with a name at the caret if it doesn't parse without one. The flag
@@ -174,7 +239,8 @@ fn keys(world: World<'_>, object: Id, start: u32, caret: u32, typed: bool, exact
             continue;
         }
         let mut item = CompletionItem::new(&name, CompletionKind::Property);
-        item.detail = (!ty.is_unknown()).then(|| ty.text());
+        let some = union(ty.members().iter().filter(|m| !matches!(m, Ty::Nothing)).cloned());
+        item.detail = (!ty.is_unknown()).then(|| some.text());
         item.sort_text = Some(format!("0{:03}", out.len()));
         match existing {
             Some(end) => item.replace = Some(world.file.range(start, end)),
@@ -203,13 +269,8 @@ fn library_names(world: World<'_>, at: Id, text: &str, start: usize, caret: usiz
     // the edits are for the document, which may differ from what was parsed
     let document = File::parse(&world.file.path, text);
     let items = found.into_iter().map(|(library, name, symbol)| {
-        let kind = match symbol.kind {
-            SymbolKind::Function => CompletionKind::Function,
-            SymbolKind::Class => CompletionKind::Class,
-            SymbolKind::Constant => CompletionKind::Constant,
-        };
         let signature = library.signature(symbol);
-        let mut item = CompletionItem::new(name, kind);
+        let mut item = symbol_item(library, name, symbol);
         item.detail = Some(format!("{signature}  (auto-import from {})", library.name));
         // below the names already in scope
         item.sort_text = Some(format!("~{name}"));
@@ -225,6 +286,17 @@ fn library_names(world: World<'_>, at: Id, text: &str, start: usize, caret: usiz
         item
     });
     CompletionList { items: items.collect(), incomplete }
+}
+
+fn symbol_item(library: &Library, name: &str, symbol: &Symbol) -> CompletionItem {
+    let kind = match symbol.kind {
+        SymbolKind::Function => CompletionKind::Function,
+        SymbolKind::Class => CompletionKind::Class,
+        SymbolKind::Constant => CompletionKind::Constant,
+    };
+    let mut item = CompletionItem::new(name, kind);
+    item.detail = Some(library.signature(symbol));
+    item
 }
 
 /// True if the typed letters appear in the name in this order.

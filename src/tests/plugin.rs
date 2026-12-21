@@ -144,6 +144,10 @@ fn providers_answer_for_the_document() {
     let at = Position { line: 1, character: 4 };
     let items = main.completion_list(&doc, at, None).items;
     assert_eq!(items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(), ["response"]);
+    for (line, character) in [(1, 4), (0, 9)] {
+        let found = main.definition(&doc, Position { line, character });
+        assert_eq!(found[0].path, format!("{LIB}/src/Code.js"), "{line}");
+    }
     let actions = main.code_actions(&doc, Range { start: at, end: at });
     let titles: Vec<_> = actions.iter().map(|a| (a.title.as_str(), a.kind.as_deref().unwrap())).collect();
     assert_eq!(titles, [

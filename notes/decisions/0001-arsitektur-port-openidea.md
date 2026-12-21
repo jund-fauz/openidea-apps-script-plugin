@@ -90,6 +90,8 @@ UI memakai kontrol bawaan (menu status bar, picker, input, halaman settings). Ti
 | ES2020 tanpa DOM, `@types/google-apps-script`, tipe library | Disesuaikan | Lapis B, atas perintah pengguna |
 | Global dibagi antar berkas | Disesuaikan | Plugin sendiri: selalu. Server: lewat Lapis B |
 | Completion auto-import + sisip import | Dipindah | |
+| Anggota `MASTER.` dan global berkas lain di completion | Dipindah | Dari plugin sebelum Lapis B, dari server sesudahnya |
+| Go to Definition ke sumber library dan global berkas lain | Dipindah | Provider `definition`; bila Lapis B aktif, server juga menunjuk ke salinan di folder plugin |
 | Item lokal di atas item auto-import | Disesuaikan | Lewat `sort_text`; urutan akhir ditentukan editor |
 | Inspeksi import hilang + quick fix | Dipindah | |
 | "Unused" lintas berkas | Disesuaikan | Peringatan plugin sendiri; tanda abu-abu server tidak bisa dimatikan |

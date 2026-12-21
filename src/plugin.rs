@@ -6,7 +6,7 @@ use std::rc::Rc;
 use openidea_plugin::language_features::{CodeLens, LanguageFeatures};
 use openidea_plugin::providers::{CodeAction, CompletionList, Document, Providers};
 use openidea_plugin::{
-    Context, Error, Event, EventKind, FileDialog, Invocation, NotificationAction, NotificationLevel, PickItem, Plugin,
+    Context, Error, Event, EventKind, FileDialog, Invocation, Location, NotificationAction, NotificationLevel, PickItem, Plugin,
     Position, Project, Range, StatusItem, StatusMenuEntry, SubscriptionOptions, TextEdit, host, register_plugin, text,
 };
 
@@ -724,6 +724,12 @@ impl Providers for Main {
             typed: state.config.typed,
         };
         completion::complete(&context, &doc.text, caret)
+    }
+
+    fn definition(&mut self, doc: &Document, at: Position) -> Vec<Location> {
+        let Some((file, state)) = self.document(doc) else { return Vec::new() };
+        let offset = text::offset(&doc.text, at).unwrap_or_default();
+        completion::definition(state.world(&file), offset as u32).into_iter().collect()
     }
 
     fn code_actions(&mut self, doc: &Document, selection: Range) -> Vec<CodeAction> {

@@ -1,0 +1,24 @@
+# Jebakan
+
+## Plugin OpenIDEA pada umumnya
+
+- **Hasil provider yang lebih lama dari 50 ms dibuang tanpa pesan.** Membaca berkas dan mengindeks proyek dilakukan di event (`activate` hanya memanggil `host::schedule`), provider memakai hasil yang sudah ada. Diagnostik lebih aman di-*publish* dari event.
+- **`plugin_dir()` hanya untuk berkas datar.** Folder yang belum ada adalah error, dan tidak ada API untuk membuat atau menghapusnya. Nama proyek dimasukkan ke nama berkas.
+- **Dialog pilih folder tidak memberi izin baca.** Berkas di luar proyek yang terbuka tetap tidak terbaca.
+- **Code action `source.organizeImports` harus membawa edit langsung.** Action yang hanya berisi `data` dilewati oleh Optimize Imports.
+- **MockHost hanya menganggap path berawalan `/` sebagai absolut** di `add_file`/`find_files`; root `D:/…` membuat berkas tidak ketemu. Di tes pakai `/work/...`. Path Windows karena itu tidak diuji oleh MockHost.
+- **Berkas dengan path relatif di MockHost dimiliki semua proyek.** Pakai path absolut kalau tes punya lebih dari satu proyek.
+
+## Parser oxc 0.163
+
+- `ParserReturn.panicked` sekarang `fatal_error`; `JSStr` tidak punya `Display`, pakai `.value.display()`.
+
+## TypeScript
+
+- Tanpa `jsconfig.json`, vtsls memakai `moduleDetection: "force"`: global tidak dibagi antar berkas.
+- Pada berkas JS, completion TypeScript juga berisi semua kata di berkas itu (`kind: "warning"`); saring saat membandingkan hasil di tes.
+- Parameter callback pada receiver union (`A[] | B[]`) bertipe `any`.
+
+## JSDoc
+
+- `{A|B}` bukan enum: nama satu huruf besar (boleh diikuti satu angka) dianggap parameter tipe, sama seperti plugin asli.

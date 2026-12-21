@@ -33,7 +33,7 @@ command = "manage"
 align = "right"
 
 [[contributes.providers]]
-kinds = ["completion", "code-actions", "code-lenses"]
+kinds = ["completion", "definition", "code-actions", "code-lenses"]
 languages = ["javascript"]
 
 [[contributes.commands]]
