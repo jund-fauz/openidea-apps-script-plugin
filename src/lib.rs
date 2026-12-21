@@ -3,11 +3,13 @@
 mod ast;
 mod checks;
 mod completion;
+mod environment;
 mod hints;
 mod imports;
 mod jsdoc;
 mod model;
 mod parse;
+mod plugin;
 mod types;
 mod typings;
 #[cfg(test)]

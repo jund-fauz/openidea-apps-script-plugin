@@ -1,0 +1,35 @@
+{
+  "properties": {
+    "baseTypes": {
+      "type": "string",
+      "title": "Apps Script types",
+      "description": "Folder of @types/google-apps-script, for the generated jsconfig.json. Leave empty to use the one in the project's node_modules.",
+      "default": ""
+    },
+    "missing-library-import": {
+      "type": "boolean",
+      "title": "Report library names that are not imported",
+      "default": true
+    },
+    "unused-library-import": {
+      "type": "boolean",
+      "title": "Report unused library imports",
+      "default": true
+    },
+    "jsdoc-string-enum": {
+      "type": "boolean",
+      "title": "Report values a JSDoc string enum does not have",
+      "default": true
+    },
+    "flattened-rest": {
+      "type": "boolean",
+      "title": "Report wrong values for flattened rest parameters",
+      "default": true
+    },
+    "spreadsheet-hints": {
+      "type": "boolean",
+      "title": "Show the spreadsheet and sheets of createRequest above functions",
+      "default": true
+    }
+  }
+}

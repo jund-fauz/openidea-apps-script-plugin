@@ -24,7 +24,6 @@ pub struct Import {
     pub library: String,
     /// The `const …` statement.
     pub statement: Id,
-    pub declarator: Id,
     pub keyword: Keyword,
     pub props: Vec<ImportedName>,
     pub rest: Option<Id>,
@@ -199,7 +198,6 @@ impl File {
                 out.push(Import {
                     library: library.clone(),
                     statement,
-                    declarator,
                     keyword: *keyword,
                     props,
                     rest: *rest,
@@ -316,7 +314,7 @@ impl Library {
             return format!("({})", names.join(", "));
         }
         match declared_value(t, symbol.binding).map(|v| (v, t.kind(v))) {
-            Some((v, Kind::Str(_) | Kind::Num(_) | Kind::Bool(_) | Kind::Null | Kind::Template { .. })) => {
+            Some((v, Kind::Str(_) | Kind::Num(_) | Kind::Bool | Kind::Null | Kind::Template { .. })) => {
                 format!(" = {}", t.src(v).chars().take(MAX_VALUE).collect::<String>())
             }
             _ => String::new(),

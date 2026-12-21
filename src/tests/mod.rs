@@ -9,6 +9,7 @@ mod checks;
 mod completion;
 mod hints;
 mod imports;
+mod plugin;
 mod typings;
 
 /// A project with one library, `MASTER`.

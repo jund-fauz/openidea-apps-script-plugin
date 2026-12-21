@@ -38,7 +38,6 @@ const BUILT_IN: [&str; 34] = [
 
 /// A parameter an argument is passed for.
 pub struct Parameter<'a> {
-    pub function: Def<'a>,
     pub ty: Ty<'a>,
     pub rest: bool,
     /// A rest parameter its function flattens, so arrays of the type are fine too.
@@ -352,7 +351,7 @@ impl<'a> World<'a> {
         match value.kind() {
             Kind::Str(s) => Ty::Lit(s.clone()),
             Kind::Num(_) => Ty::Num,
-            Kind::Bool(_) => Ty::Bool,
+            Kind::Bool => Ty::Bool,
             Kind::Null => Ty::Nothing,
             Kind::Template { .. } => self.text_of(value, 0).map_or(Ty::Str, Ty::Lit),
             Kind::Paren(inner) => next(*inner),
@@ -534,7 +533,7 @@ impl<'a> World<'a> {
         let name = t.name(*target)?;
         let ty = self.tag_type(function, "param", Some(name))?;
         let flattened = *rest && is_flattened(function, *target);
-        Some(Parameter { function, ty, rest: *rest, flattened })
+        Some(Parameter { ty, rest: *rest, flattened })
     }
 
     // Fitting

@@ -217,8 +217,6 @@ impl Convert {
                     let kind = Kind::PatternProp {
                         key: self.key(&p.key),
                         value: self.binding(&p.value),
-                        shorthand: p.shorthand,
-                        computed: is_computed(&p.key),
                     };
                     props.push(self.add(p.span, kind));
                 }
@@ -371,7 +369,7 @@ impl Convert {
     fn expr(&mut self, e: &ox::Expression<'_>) -> Id {
         use ox::Expression as E;
         let kind = match e {
-            E::BooleanLiteral(b) => Kind::Bool(b.value),
+            E::BooleanLiteral(_) => Kind::Bool,
             E::NullLiteral(_) => Kind::Null,
             E::NumericLiteral(n) => Kind::Num(n.value),
             E::StringLiteral(s) => Kind::Str(s.value.display().to_string()),

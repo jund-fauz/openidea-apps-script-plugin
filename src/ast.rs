@@ -33,7 +33,7 @@ pub enum Kind {
     /// `value` is a function for a method.
     Member { key: Id, value: Option<Id>, method: bool },
     ObjectPattern { props: Vec<Id>, rest: Option<Id> },
-    PatternProp { key: Id, value: Id, shorthand: bool, computed: bool },
+    PatternProp { key: Id, value: Id },
     ArrayPattern(Vec<Id>),
     WithDefault { target: Id, default: Id },
     /// A name being declared.
@@ -44,7 +44,7 @@ pub enum Kind {
     Name(String),
     Str(String),
     Num(f64),
-    Bool(bool),
+    Bool,
     Null,
     This,
     /// Raw texts around the expressions.
@@ -230,7 +230,7 @@ impl Tree {
             | Kind::Name(_)
             | Kind::Str(_)
             | Kind::Num(_)
-            | Kind::Bool(_)
+            | Kind::Bool
             | Kind::Null
             | Kind::This
             | Kind::Interface { .. }

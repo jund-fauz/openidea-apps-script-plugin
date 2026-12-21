@@ -123,7 +123,7 @@ impl<'a> Check<'a> {
                 value.kind(),
                 Kind::Str(_)
                     | Kind::Num(_)
-                    | Kind::Bool(_)
+                    | Kind::Bool
                     | Kind::Template { .. }
                     | Kind::Ident(_)
                     | Kind::Dot { .. }

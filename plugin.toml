@@ -1,0 +1,121 @@
+id = "internal-tools.apps-script"
+name = "Apps Script Environment"
+version = "0.1.0"
+description = "Google Apps Script support per project: libraries with completion, automatic imports and checks, spreadsheet hints, and JSDoc string enums."
+authors = ["Internal Tools"]
+categories = ["tools"]
+change-notes = "0.1.0: first version, ported from the JetBrains plugin Apps Script Environment."
+engines.openidea = "^1.25"
+wasm = "dist/plugin.wasm"
+activation = ["on-startup-finished"]
+
+[capabilities]
+required = ["project.read", "editor.read", "storage", "events"]
+optional = ["editor.write", "project.write"]
+
+[capabilities.reasons]
+"project.read" = "Reads the scripts of the project and of the libraries you attach."
+"editor.read" = "Checks unsaved scripts while you type."
+"storage" = "Remembers the libraries, and which projects use them."
+"events" = "Notices opened and changed scripts."
+"editor.write" = "Runs Optimize Apps Script Imports."
+"project.write" = "Creates jsconfig.json when you ask for it. Nothing else is written to a project."
+
+[contributes.settings]
+title = "Apps Script Environment"
+schema = "settings.schema.json"
+
+[[contributes.statusBar]]
+id = "environment"
+text = "GAS"
+tooltip = "Apps Script Environment (click to manage)"
+command = "manage"
+align = "right"
+
+[[contributes.providers]]
+kinds = ["completion", "code-actions", "code-lenses"]
+languages = ["javascript"]
+
+[[contributes.commands]]
+id = "enable"
+title = "Enable Apps Script Environment"
+category = "Apps Script"
+
+[[contributes.commands]]
+id = "disable"
+title = "Disable Apps Script Environment"
+category = "Apps Script"
+
+[[contributes.commands]]
+id = "manage"
+title = "Manage Apps Script Environment..."
+category = "Apps Script"
+
+[[contributes.commands]]
+id = "import-library"
+title = "Import Apps Script Library..."
+category = "Apps Script"
+
+[[contributes.commands]]
+id = "configure"
+title = "Configure Apps Script Libraries..."
+category = "Apps Script"
+
+[[contributes.commands]]
+id = "create-jsconfig"
+title = "Create jsconfig.json for Apps Script..."
+category = "Apps Script"
+
+[[contributes.commands]]
+id = "optimize-imports"
+title = "Optimize Apps Script Imports"
+category = "Apps Script"
+
+# Run by the status bar menu, notifications and hints.
+[[contributes.commands]]
+id = "toggle-library"
+title = "Apps Script: Toggle Library"
+hidden = true
+
+[[contributes.commands]]
+id = "open-folder"
+title = "Apps Script: Open Library Folder"
+hidden = true
+
+[[contributes.commands]]
+id = "show-permissions"
+title = "Apps Script: Permissions"
+hidden = true
+
+[[contributes.commands]]
+id = "show-settings"
+title = "Apps Script: Settings"
+hidden = true
+
+[[contributes.menus]]
+menu = "tools"
+command = "enable"
+when = "!plugin.internal-tools.apps-script.enabled"
+
+[[contributes.menus]]
+menu = "tools"
+command = "disable"
+when = "plugin.internal-tools.apps-script.enabled"
+
+[[contributes.menus]]
+menu = "tools"
+command = "import-library"
+
+[[contributes.menus]]
+menu = "tools"
+command = "configure"
+
+[[contributes.menus]]
+menu = "tools"
+command = "create-jsconfig"
+when = "plugin.internal-tools.apps-script.enabled"
+
+[[contributes.menus]]
+menu = "tools"
+command = "optimize-imports"
+when = "plugin.internal-tools.apps-script.enabled"
