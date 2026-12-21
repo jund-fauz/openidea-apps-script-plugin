@@ -2,6 +2,7 @@
 
 mod ast;
 mod checks;
+mod completion;
 mod hints;
 mod imports;
 mod jsdoc;

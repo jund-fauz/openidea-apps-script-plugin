@@ -6,6 +6,7 @@ use std::rc::Rc;
 use crate::model::{Edit, File, Library, World};
 
 mod checks;
+mod completion;
 mod hints;
 mod imports;
 
