@@ -9,5 +9,6 @@ mod jsdoc;
 mod model;
 mod parse;
 mod types;
+mod typings;
 #[cfg(test)]
 mod tests;

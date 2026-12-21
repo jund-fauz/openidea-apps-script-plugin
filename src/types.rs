@@ -175,6 +175,25 @@ impl<'a> World<'a> {
         self.tag_type(function, "return", None)
     }
 
+    /// A bare name as JSDoc of `file` means it.
+    pub fn written_name(self, file: &'a File, name: &str, in_union: bool) -> Ty<'a> {
+        let name = TypeExpr::Name(name.to_owned(), Vec::new());
+        let expr = if in_union { TypeExpr::Union(vec![name]) } else { name };
+        self.resolve_type(&expr, &Place { file, namespace: String::new(), templates: Vec::new() }, 0)
+    }
+
+    pub fn class_templates(self, binding: Def<'a>) -> Vec<String> {
+        let class = class_of(binding.tree(), binding.id);
+        class.map(|c| jsdoc::templates(&tags_of(binding.at(c)))).unwrap_or_default()
+    }
+
+    /// The name of the function's rest parameter, if the function flattens it.
+    pub fn flattened_parameter(self, function: Def<'a>) -> Option<&'a str> {
+        let Kind::Function { params, .. } = function.kind() else { return None };
+        let Kind::Param { target, rest: true, .. } = function.tree().kind(*params.last()?) else { return None };
+        is_flattened(function, *target).then(|| function.tree().name(*target))?
+    }
+
     fn type_files(self, first: &'a File) -> impl Iterator<Item = &'a File> {
         let libraries = self.libraries.iter().flat_map(|l| l.files.iter().map(|f| &**f));
         std::iter::once(first)
