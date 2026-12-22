@@ -1,18 +1,18 @@
 id = "jund-fauz.apps-script"
 name = "Apps Script Environment"
-version = "0.4.0"
+version = "0.5.0"
 description = "Google Apps Script support per project: libraries with completion, automatic imports and checks, spreadsheet hints, and JSDoc string enums."
 authors = ["jund-fauz"]
 license = "GPL-3.0-only"
 categories = ["tools"]
-change-notes = "0.4.0: the plugin id is now jund-fauz.apps-script, so remove the old internal-tools.apps-script after installing this one. 0.3.0: library versions follow appsscript.json, downloaded with clasp; enabling the environment connects the types by itself; libraries in an allowed folder need no open project; the Apps Script types can be switched on their own; completion, checks, Optimize Imports and hints follow the JetBrains plugin more closely, and library sources are checked too. 0.2.0: the Apps Script types come with the plugin, so nothing has to be installed in a project; projects are read right after the start. 0.1.0: first version, ported from the JetBrains plugin Apps Script Environment."
+change-notes = "0.5.0: the optional permission for one fixed folder is gone; open a library as a project once so that it can be read. 0.4.0: the plugin id is now jund-fauz.apps-script, so remove the old internal-tools.apps-script after installing this one. 0.3.0: library versions follow appsscript.json, downloaded with clasp; enabling the environment connects the types by itself; libraries in an allowed folder need no open project; the Apps Script types can be switched on their own; completion, checks, Optimize Imports and hints follow the JetBrains plugin more closely, and library sources are checked too. 0.2.0: the Apps Script types come with the plugin, so nothing has to be installed in a project; projects are read right after the start. 0.1.0: first version, ported from the JetBrains plugin Apps Script Environment."
 engines.openidea = "^1.25"
 wasm = "dist/plugin.wasm"
 activation = ["on-startup-finished"]
 
 [capabilities]
 required = ["project.read", "editor.read", "storage", "events"]
-optional = ["editor.write", "project.write", "process:clasp", "clipboard", "fs.read:D:/PROGRAM/@App-Script"]
+optional = ["editor.write", "project.write", "process:clasp", "clipboard"]
 
 [capabilities.reasons]
 "project.read" = "Reads the scripts of the project and of the libraries you attach."
@@ -23,7 +23,6 @@ optional = ["editor.write", "project.write", "process:clasp", "clipboard", "fs.r
 "project.write" = "Creates jsconfig.json when the environment is enabled, and changes a library's version in appsscript.json when you choose one."
 "process:clasp" = "Lists the versions of a library, and downloads the one appsscript.json names."
 "clipboard" = "Copies the commands that install clasp and log in."
-"fs.read:D:/PROGRAM/@App-Script" = "Reads libraries there without opening them as a project."
 
 [contributes.settings]
 title = "Apps Script Environment"

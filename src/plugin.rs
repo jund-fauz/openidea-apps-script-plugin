@@ -735,9 +735,9 @@ impl Main {
             match unreadable {
                 Some(path) => {
                     let copy = if known > 0 { " Until then the last copy of it is used." } else { "" };
-                    let body = format!("{path} is not in an open project, nor in a folder the plugin may read.{copy}");
+                    let body = format!("{path} is not in an open project.{copy}");
                     let open = NotificationAction::new("Open as Project", "open-folder").argument(folder_of(&path));
-                    warn(&title, &body, &[open, NotificationAction::new("Permissions", "show-permissions")]);
+                    warn(&title, &body, &[open]);
                 }
                 None if known == 0 => warn(&title, "No functions, classes or constants were found in its sources.", &[]),
                 None => info(&title, &format!("{known} functions, classes and constants are available.")),

@@ -1,14 +1,13 @@
 # Apps Script Environment for OpenIDEA
 
 Google Apps Script support, switched on per project. The counterpart of the JetBrains plugin
-[`apps-script-plugin`](../../../apps-script-plugin). Needs OpenIDEA with plugin API 1.25.
+[`app-script-toggle-plugin`](https://github.com/jund-fauz/app-script-toggle-plugin). Needs OpenIDEA with plugin API 1.25.
 
 ## Use
 
 1. **Tools > Import Apps Script Library...**: give the library the name your scripts call it (`MASTER`) and choose the
-   folder or file with its sources. Plugins can only read files of open projects and of folders you allow: accept the
-   optional permission for `D:/PROGRAM/@App-Script`, or open the library as a project once. A copy is kept for when it
-   can't be read.
+   folder or file with its sources. Plugins can only read files of open projects, so open the library as a project
+   once. A copy is kept for when it can't be read.
 2. **Tools > Enable Apps Script Environment**, or click `GAS` in the status bar. This also creates `jsconfig.json`, so
    that the JavaScript language server knows Apps Script, the libraries' types and the globals of other files. The menu
    switches the Apps Script types and each library on their own.
@@ -35,6 +34,14 @@ Plugins, is used instead if there is one.
 - Go to Definition in the library's sources. They are checked like the project's own files.
 
 Each check can be switched off in Settings > Plugins > Apps Script Environment.
+
+## Permissions
+
+- `process:clasp` (optional, high risk) lists the versions of a library, and downloads the one `appsscript.json` names.
+- `project.write` (optional, high risk) writes the two files below.
+- `editor.write` (optional) runs Optimize Imports; `clipboard` (optional) copies the commands that set up clasp.
+
+The plugin itself makes no network requests.
 
 ## What it writes
 

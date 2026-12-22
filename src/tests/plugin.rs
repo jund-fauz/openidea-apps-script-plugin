@@ -203,7 +203,7 @@ fn a_library_outside_open_projects_can_be_opened() {
         host.answer_next_prompt(Some(&[answer]));
     }
     run(&mut main, &host, "import-library", None);
-    assert!(said(&host, "Apps Script library OTHER", "is not in an open project, nor in a folder the plugin may read"));
+    assert!(said(&host, "Apps Script library OTHER", "is not in an open project."));
     let action = host.notifications_with_actions().last().unwrap().actions[0].clone();
     run(&mut main, &host, &action.command, action.argument.as_deref());
     assert_eq!(host.opened_projects(), [("D:/elsewhere/lib".to_owned(), true)]);
