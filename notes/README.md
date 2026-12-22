@@ -13,8 +13,9 @@
 | [0001](decisions/0001-arsitektur-port-openidea.md) | Arsitektur port, sumber kecerdasan JS/TS, dan tabel kesetaraan | Berlaku; sumber tipe dasar diubah oleh 0002, `jsconfig.json` dan sumber library oleh 0003 |
 | [0002](decisions/0002-tipe-dibawa-plugin.md) | Tipe Apps Script dibawa plugin | Berlaku |
 | [0003](decisions/0003-versi-library-dan-sambungan-otomatis.md) | Versi library dari `appsscript.json`, dan tipe tersambung otomatis | Berlaku |
+| [0004](decisions/0004-id-publisher-jund-fauz.md) | ID plugin memakai publisher `jund-fauz` | Berlaku |
 
 ## Jurnal
 
-- [2026-12-22](journal/2026-12-22.md): versi library, sambungan otomatis, 0.3.0
+- [2026-12-22](journal/2026-12-22.md): versi library, sambungan otomatis, 0.3.0; ID baru, 0.4.0
 - [2026-12-21](journal/2026-12-21.md): port pertama, 0.1.0; tipe dibawa plugin, 0.2.0

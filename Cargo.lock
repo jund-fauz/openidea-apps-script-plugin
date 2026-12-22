@@ -295,6 +295,7 @@ dependencies = [
 [[package]]
 name = "openidea-plugin"
 version = "0.1.0"
+source = "git+https://github.com/l0ng-ai/openidea?tag=v0.1.62#71464ce92e6713074ac162894e904a314adae50c"
 dependencies = [
  "serde",
  "serde_json",
@@ -303,7 +304,7 @@ dependencies = [
 
 [[package]]
 name = "openidea-plugin-apps-script"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "openidea-plugin",
  "oxc_allocator",

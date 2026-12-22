@@ -171,7 +171,7 @@ fn a_new_instance_picks_up_where_the_last_one_stopped() {
     let host = host();
     drop(enabled(&host));
     let mut main = Main::default();
-    main.activate(&host.context("internal-tools.apps-script")).unwrap();
+    main.activate(&host.context("jund-fauz.apps-script")).unwrap();
     assert!(host.timers().contains_key("start"));
     event(&mut main, &host, Event::Timer("start".into()));
     let path = open(&mut main, &host, "Kode.js", "response(1)");

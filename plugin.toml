@@ -1,10 +1,11 @@
-id = "internal-tools.apps-script"
+id = "jund-fauz.apps-script"
 name = "Apps Script Environment"
-version = "0.3.0"
+version = "0.4.0"
 description = "Google Apps Script support per project: libraries with completion, automatic imports and checks, spreadsheet hints, and JSDoc string enums."
-authors = ["Internal Tools"]
+authors = ["jund-fauz"]
+license = "GPL-3.0-only"
 categories = ["tools"]
-change-notes = "0.3.0: library versions follow appsscript.json, downloaded with clasp; enabling the environment connects the types by itself; libraries in an allowed folder need no open project; the Apps Script types can be switched on their own; completion, checks, Optimize Imports and hints follow the JetBrains plugin more closely, and library sources are checked too. 0.2.0: the Apps Script types come with the plugin, so nothing has to be installed in a project; projects are read right after the start. 0.1.0: first version, ported from the JetBrains plugin Apps Script Environment."
+change-notes = "0.4.0: the plugin id is now jund-fauz.apps-script, so remove the old internal-tools.apps-script after installing this one. 0.3.0: library versions follow appsscript.json, downloaded with clasp; enabling the environment connects the types by itself; libraries in an allowed folder need no open project; the Apps Script types can be switched on their own; completion, checks, Optimize Imports and hints follow the JetBrains plugin more closely, and library sources are checked too. 0.2.0: the Apps Script types come with the plugin, so nothing has to be installed in a project; projects are read right after the start. 0.1.0: first version, ported from the JetBrains plugin Apps Script Environment."
 engines.openidea = "^1.25"
 wasm = "dist/plugin.wasm"
 activation = ["on-startup-finished"]
@@ -118,12 +119,12 @@ hidden = true
 [[contributes.menus]]
 menu = "tools"
 command = "enable"
-when = "!plugin.internal-tools.apps-script.enabled"
+when = "!plugin.jund-fauz.apps-script.enabled"
 
 [[contributes.menus]]
 menu = "tools"
 command = "disable"
-when = "plugin.internal-tools.apps-script.enabled"
+when = "plugin.jund-fauz.apps-script.enabled"
 
 [[contributes.menus]]
 menu = "tools"
@@ -132,7 +133,7 @@ command = "import-library"
 [[contributes.menus]]
 menu = "tools"
 command = "change-version"
-when = "plugin.internal-tools.apps-script.enabled"
+when = "plugin.jund-fauz.apps-script.enabled"
 
 [[contributes.menus]]
 menu = "tools"
@@ -145,9 +146,9 @@ command = "configure"
 [[contributes.menus]]
 menu = "tools"
 command = "create-jsconfig"
-when = "plugin.internal-tools.apps-script.enabled"
+when = "plugin.jund-fauz.apps-script.enabled"
 
 [[contributes.menus]]
 menu = "tools"
 command = "optimize-imports"
-when = "plugin.internal-tools.apps-script.enabled"
+when = "plugin.jund-fauz.apps-script.enabled"
