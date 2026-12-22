@@ -10,6 +10,10 @@
 - **Berkas dengan path relatif di MockHost dimiliki semua proyek.** Pakai path absolut kalau tes punya lebih dari satu proyek.
 - **`host::schedule` di bawah 250 ms gagal**, dan `let _ =` menyembunyikannya: 0.1.0 tidak pernah membaca proyek saat start.
 
+- **Proses plugin selalu jalan di folder proyek.** Alat yang harus menulis ke tempat lain perlu diarahkan lewat argumennya (clasp: `-P <berkas konfigurasi>`, `rootDir` relatif ke berkas itu).
+- **Program yang dipasang setelah izinnya diberikan gagal dengan "was not found on PATH when this permission was allowed"**, bukan `NotFound`. Izinnya harus dilepas lalu dipilih lagi.
+- **`host::watch_paths` tidak rekursif** dan mengganti daftar sebelumnya; maksimal 32 path.
+
 ## Parser oxc 0.163
 
 - `ParserReturn.panicked` sekarang `fatal_error`; `JSStr` tidak punya `Display`, pakai `.value.display()`.

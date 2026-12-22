@@ -2,8 +2,8 @@
 //! enums and flattened rest parameters. Whatever isn't obvious is [`Ty::Unknown`], which fits
 //! everything: a missing report is better than a wrong one.
 
-use crate::ast::{Id, Kind};
-use crate::jsdoc::{self, Tag, TypeExpr};
+use crate::ast::{FnKind, Id, Kind};
+use crate::jsdoc::{self, Props, Tag, TypeExpr};
 use crate::model::{Def, File, World, class_of, declared_value, function_of};
 
 const MAX_DEPTH: u32 = 8;
@@ -23,17 +23,17 @@ pub enum Ty<'a> {
     Class(Def<'a>, Vec<Ty<'a>>),
     /// The interface with this node.
     Interface(Def<'a>),
-    Object(Vec<(String, Ty<'a>)>),
+    Object(Props<Ty<'a>>),
     Union(Vec<Ty<'a>>),
 }
 
 /// Built-in types this module doesn't look into. Anything else that has no declaration is a
 /// member of a string enum.
-const BUILT_IN: [&str; 34] = [
+const BUILT_IN: [&str; 35] = [
     "Object", "object", "any", "unknown", "never", "Function", "function", "Date", "RegExp", "Error", "Map", "Set",
     "WeakMap", "WeakSet", "Promise", "Symbol", "symbol", "BigInt", "bigint", "Iterator", "Iterable", "Generator",
     "Record", "Partial", "Required", "Readonly", "Pick", "Omit", "Uint8Array", "ArrayBuffer", "JSON", "Math", "this",
-    "Proxy",
+    "Proxy", "array",
 ];
 
 /// A parameter an argument is passed for.
@@ -83,6 +83,22 @@ impl<'a> Ty<'a> {
         self.members().iter().any(|m| matches!(m, Ty::Unknown))
     }
 
+    /// True if `null` itself may be passed: only strings, numbers, booleans and object types
+    /// written in place refuse it.
+    pub fn takes_null(&self) -> bool {
+        let refuses = |m: &Ty<'a>| matches!(m, Ty::Str | Ty::Num | Ty::Bool | Ty::Lit(_) | Ty::Object(_));
+        !self.members().iter().all(refuses)
+    }
+
+    /// The type as it is shown for a value: literals inside of it are strings.
+    pub fn shown(&self) -> Ty<'a> {
+        match self {
+            Ty::Object(props) => Ty::Object(props.map(|t| widen(t.shown()))),
+            Ty::Array(item) => Ty::Array(Box::new(union(item.members().iter().map(|m| widen(m.shown()))))),
+            other => other.clone(),
+        }
+    }
+
     /// True if a string literal is somewhere in the type, as in an enum.
     pub fn has_enum(&self) -> bool {
         match self {
@@ -113,8 +129,12 @@ impl<'a> Ty<'a> {
             }
             Ty::Interface(def) => declared_name(*def),
             Ty::Object(props) => {
-                let props: Vec<_> = props.iter().map(|(n, t)| format!("{n}: {}", t.text())).collect();
-                if props.is_empty() { "{}".into() } else { format!("{{ {} }}", props.join(", ")) }
+                let text = |(n, t): &(String, Ty<'a>)| {
+                    let mark = if props.is_optional(n) { "?" } else { "" };
+                    let ty = if matches!(t, Ty::Union(_)) { format!("({})", t.text()) } else { t.text() };
+                    format!("{n}{mark}: {ty}")
+                };
+                format!("{{{}}}", props.iter().map(text).collect::<Vec<_>>().join(", "))
             }
             Ty::Union(members) => {
                 let mut texts: Vec<String> = Vec::new();
@@ -131,10 +151,23 @@ impl<'a> Ty<'a> {
 
 fn declared_name(def: Def<'_>) -> String {
     match def.kind() {
-        Kind::Interface { name, .. } => name.clone(),
+        Kind::Interface { name, .. } => {
+            let namespace = namespace_of(def);
+            if namespace.is_empty() { name.clone() } else { format!("{namespace}.{name}") }
+        }
         Kind::Class { name: Some(name), .. } => def.tree().name(*name).unwrap_or_default().to_owned(),
         _ => "class".into(),
     }
+}
+
+/// The namespaces around a declaration, `A.B`.
+fn namespace_of(def: Def<'_>) -> String {
+    let names = def.tree().ancestors(def.id).filter_map(|a| match def.tree().kind(a) {
+        Kind::Namespace { name, .. } => Some(name.as_str()),
+        _ => None,
+    });
+    let names: Vec<&str> = names.collect();
+    names.into_iter().rev().collect::<Vec<_>>().join(".")
 }
 
 fn tags_of(def: Def<'_>) -> Vec<Tag> {
@@ -168,6 +201,57 @@ impl<'a> World<'a> {
     /// The `@type` of a declarator.
     pub fn written_type(self, declarator: Def<'a>) -> Option<Ty<'a>> {
         self.tag_type(declarator, "type", None)
+    }
+
+    /// What JSDoc says about a parameter. A pattern has no name, so its place counts.
+    pub fn parameter_type(self, param: Def<'a>) -> Option<Ty<'a>> {
+        let t = param.tree();
+        let Kind::Param { target, .. } = param.kind() else { return None };
+        let function = param.at(t.parent(param.id)?);
+        if let Some(name) = t.name(*target) {
+            return self.tag_type(function, "param", Some(name));
+        }
+        let Kind::Function { params, .. } = function.kind() else { return None };
+        let tags = tags_of(function);
+        let names: Vec<&str> =
+            tags.iter().filter(|t| t.tag == "param" && !t.name.contains('.')).map(|t| t.name.as_str()).collect();
+        let index = params.iter().position(|p| *p == param.id)?;
+        if names.len() != params.len() {
+            return None;
+        }
+        self.tag_type(function, "param", Some(names[index]))
+    }
+
+    /// The type declared for what an assignment changes: a variable or parameter of the file, or
+    /// a field of a class.
+    pub fn target_type(self, target: Def<'a>) -> Option<Ty<'a>> {
+        let t = target.tree();
+        match target.kind() {
+            Kind::Ident(_) => {
+                let parent = target.at(t.parent(target.file.local(target.id)?)?);
+                match parent.kind() {
+                    Kind::Declarator { .. } => self.written_type(parent),
+                    Kind::Param { rest: false, .. } => self.parameter_type(parent),
+                    _ => None,
+                }
+            }
+            Kind::Dot { object, name } => {
+                let Ty::Class(mut class, _) = self.infer(target.at(*object), 0) else { return None };
+                for _ in 0..MAX_DEPTH {
+                    let Kind::Class { members, .. } = class.kind() else { return None };
+                    let field = members.iter().find(|m| match class.tree().kind(**m) {
+                        Kind::Member { key, method: false, .. } => class.tree().key_name(*key).as_deref() == t.name(*name),
+                        _ => false,
+                    });
+                    if let Some(field) = field {
+                        return self.written_type(class.at(*field));
+                    }
+                    class = self.base(class)?;
+                }
+                None
+            }
+            _ => None,
+        }
     }
 
     pub fn return_type(self, function: Def<'a>) -> Option<Ty<'a>> {
@@ -213,15 +297,37 @@ impl<'a> World<'a> {
             TypeExpr::Array(item) => Ty::Array(Box::new(self.resolve_type(item, place, depth + 1))),
             TypeExpr::Object(props) if props.is_empty() => Ty::Unknown,
             TypeExpr::Object(props) => {
-                Ty::Object(props.iter().map(|(n, t)| (n.clone(), self.resolve_type(t, place, depth + 1))).collect())
+                Ty::Object(props.map(|t| self.resolve_type(t, place, depth + 1)))
             }
-            TypeExpr::Union(members) => union(members.iter().map(|m| match m {
-                // a bare name without a declaration, in a union: a member of a string enum
-                TypeExpr::Name(name, args) if args.is_empty() && !name.contains('.') => {
-                    self.named(name, args, place, depth).unwrap_or_else(|| Ty::Lit(name.clone()))
+            TypeExpr::Union(members) => {
+                let bare = |m: &TypeExpr| match m {
+                    TypeExpr::Name(name, args) if args.is_empty() && !name.contains('.') => Some(name.clone()),
+                    _ => None,
+                };
+                let mut types: Vec<Ty<'a>> = Vec::new();
+                for m in members {
+                    types.push(match bare(m) {
+                        // without a declaration: a member of a string enum
+                        Some(name) => self.named(&name, &[], place, depth).unwrap_or(Ty::Lit(name)),
+                        None => self.resolve_type(m, place, depth + 1),
+                    });
                 }
-                _ => self.resolve_type(m, place, depth + 1),
-            })),
+                // next to other enum members a constant counts more than a type of the same name, but
+                // `object` and `array` stay types
+                if types.iter().any(|t| matches!(t, Ty::Lit(_))) {
+                    for (m, ty) in members.iter().zip(&mut types) {
+                        if !matches!(ty, Ty::Lit(_))
+                            && let Some(name) = bare(m).filter(|n| n.starts_with(char::is_uppercase))
+                            && !is_type_parameter(&name)
+                            && !place.templates.contains(&name)
+                            && let Some(text) = self.global(place.file, &name).and_then(|d| self.text_value(d, 0))
+                        {
+                            *ty = Ty::Lit(text);
+                        }
+                    }
+                }
+                union(types)
+            }
             TypeExpr::Name(name, args) => self.named(name, args, place, depth).unwrap_or(Ty::Unknown),
         }
     }
@@ -272,7 +378,7 @@ impl<'a> World<'a> {
             Kind::Interface { body, params, .. } => {
                 let head = &def.tree().text[def.tree().node(def.id).start as usize..body.0 as usize];
                 let plain = ids.len() == 1 && params.is_empty() && !head.contains(" extends ");
-                let has_members = self.interface_props(def).is_some_and(|p| !p.is_empty());
+                let has_members = self.interface_props(def).is_some();
                 if plain && has_members { Ty::Interface(def) } else { Ty::Unknown }
             }
             Kind::TypeAlias { value, params, .. } if params.is_empty() => {
@@ -288,7 +394,7 @@ impl<'a> World<'a> {
         })
     }
 
-    fn interface_props(self, def: Def<'a>) -> Option<Vec<(String, TypeExpr)>> {
+    fn interface_props(self, def: Def<'a>) -> Option<Props<TypeExpr>> {
         let Kind::Interface { body, .. } = def.kind() else { return None };
         match jsdoc::parse(&def.tree().text[body.0 as usize..body.1 as usize]) {
             TypeExpr::Object(props) => Some(props),
@@ -297,22 +403,13 @@ impl<'a> World<'a> {
     }
 
     /// The members of an object type; `None` if they aren't known.
-    pub fn props(self, ty: &Ty<'a>) -> Option<Vec<(String, Ty<'a>)>> {
+    pub fn props(self, ty: &Ty<'a>) -> Option<Props<Ty<'a>>> {
         match ty {
             Ty::Object(props) => Some(props.clone()),
             Ty::Interface(def) => {
-                let namespaces: Vec<&str> = def
-                    .tree()
-                    .ancestors(def.id)
-                    .filter_map(|a| match def.tree().kind(a) {
-                        Kind::Namespace { name, .. } => Some(name.as_str()),
-                        _ => None,
-                    })
-                    .collect();
-                let namespace = namespaces.into_iter().rev().collect::<Vec<_>>().join(".");
-                let place = Place { file: def.file, namespace, templates: Vec::new() };
+                let place = Place { file: def.file, namespace: namespace_of(*def), templates: Vec::new() };
                 let props = self.interface_props(*def)?;
-                Some(props.iter().map(|(n, t)| (n.clone(), self.resolve_type(t, &place, 1))).collect())
+                Some(props.map(|t| self.resolve_type(t, &place, 1)))
             }
             _ => None,
         }
@@ -362,8 +459,9 @@ impl<'a> World<'a> {
                 Some(d) => self.declared_type(d, depth),
                 None => {
                     let name = value.tree().name(*name).unwrap_or_default();
-                    let props = self.props(&next(*object)).unwrap_or_default();
-                    props.into_iter().find(|(n, _)| n == name).map_or(Ty::Unknown, |(_, t)| t)
+                    let props = self.props(&next(*object));
+                    let found = props.iter().flat_map(|p| p.iter()).find(|(n, _)| n == name);
+                    found.map_or(Ty::Unknown, |(_, t)| t.clone())
                 }
             },
             Kind::Cond { yes, no, .. } => union([next(*yes), next(*no)]),
@@ -397,7 +495,7 @@ impl<'a> World<'a> {
                     Kind::Prop { key, value: v, computed: false, .. } => Some((value.tree().key_name(*key)?, next(*v))),
                     _ => None,
                 });
-                props.collect::<Option<Vec<_>>>().map_or(Ty::Unknown, Ty::Object)
+                props.collect::<Option<Vec<_>>>().map_or(Ty::Unknown, |p| Ty::Object(Props::new(p)))
             }
             Kind::Call { .. } => self.call_type(value, depth),
             _ => Ty::Unknown,
@@ -452,7 +550,14 @@ impl<'a> World<'a> {
             }
         }
         let Some(function) = self.called(call, depth) else { return Ty::Unknown };
-        self.tag_type(function, "return", None).unwrap_or(Ty::Unknown)
+        if let Some(ty) = self.tag_type(function, "return", None) {
+            return ty;
+        }
+        // of what isn't documented only an instance is certain enough
+        match self.returned_type(function, depth) {
+            Some(ty @ Ty::Class(..)) => ty,
+            _ => Ty::Unknown,
+        }
     }
 
     fn returned_type(self, callback: Def<'a>, depth: u32) -> Option<Ty<'a>> {
@@ -471,11 +576,49 @@ impl<'a> World<'a> {
             }
             return function_of(d.tree(), d.id).map(|f| d.at(f));
         }
+        let t = callee.tree();
         let Kind::Dot { object, name } = callee.kind() else { return None };
-        match self.infer(callee.at(*object), depth + 1) {
-            Ty::Class(class, _) => self.method(class, callee.tree().name(*name)?, 0),
+        let (object, name) = (callee.at(*object), t.name(*name)?);
+        match object.kind() {
+            Kind::This => {
+                if let Some(literal) = this_object(object) {
+                    return function_in(literal, name);
+                }
+            }
+            Kind::Error if t.src(object.id) == "super" => {
+                return self.method(self.base(enclosing_class(object)?)?, name, 0);
+            }
+            Kind::Ident(_) => {
+                let class = self.resolve(object).and_then(|d| Some(d.at(class_of(d.tree(), d.id)?)));
+                if let Some(class) = class {
+                    return self.method(class, name, 0).filter(|m| is_static(*m));
+                }
+            }
+            _ => {}
+        }
+        match self.infer(object, depth + 1) {
+            Ty::Class(class, _) => {
+                let is_this = matches!(object.kind(), Kind::This);
+                self.method(class, name, 0).filter(|m| is_this || !is_static(*m))
+            }
             _ => None,
         }
+    }
+
+    /// Like [`World::called`], also for functions held by a field or by a constant object.
+    pub fn called_value(self, call: Def<'a>) -> Option<Def<'a>> {
+        if let Some(function) = self.called(call, 0) {
+            return Some(function);
+        }
+        let t = call.tree();
+        let Kind::Call { callee, .. } = call.kind() else { return None };
+        let Kind::Dot { object, name } = t.kind(t.strip_parens(*callee)) else { return None };
+        let (object, name) = (call.at(*object), t.name(*name)?);
+        if let Ty::Class(class, _) = self.infer(object, 0) {
+            return function_in(class, name);
+        }
+        let d = self.resolve(object)?;
+        function_in(d.at(declared_value(d.tree(), d.id)?), name)
     }
 
     fn method(self, class: Def<'a>, name: &str, depth: u32) -> Option<Def<'a>> {
@@ -530,8 +673,7 @@ impl<'a> World<'a> {
         let is_rest = |p: &&Id| matches!(t.kind(**p), Kind::Param { rest: true, .. });
         let param = params.get(index).or(params.last().filter(is_rest))?;
         let Kind::Param { target, rest, .. } = t.kind(*param) else { return None };
-        let name = t.name(*target)?;
-        let ty = self.tag_type(function, "param", Some(name))?;
+        let ty = self.parameter_type(function.at(*param))?;
         let flattened = *rest && is_flattened(function, *target);
         Some(Parameter { ty, rest: *rest, flattened })
     }
@@ -542,20 +684,26 @@ impl<'a> World<'a> {
         if depth > MAX_DEPTH || actual.is_unknown() || expected.is_unknown() {
             return true;
         }
+        // one member that fits is enough: a condition may have ruled out the others
         if let Ty::Union(members) = actual {
-            return members.iter().all(|m| self.fits(m, expected, depth + 1));
+            return members.iter().any(|m| self.fits(m, expected, depth + 1));
         }
         if let Ty::Union(members) = expected {
             return members.iter().any(|m| self.fits(actual, m, depth + 1));
         }
         match (actual, expected) {
+            // a string that isn't known may be any member of an enum
+            (Ty::Str, Ty::Lit(_)) => true,
             (Ty::Nothing, _) | (Ty::Str | Ty::Lit(_), Ty::Str) | (Ty::Num, Ty::Num) | (Ty::Bool, Ty::Bool) => true,
             (Ty::Lit(a), Ty::Lit(b)) => a == b,
             (Ty::Class(a, _), Ty::Class(b, _)) => self.is_subclass(*a, *b),
             (Ty::Array(_), Ty::Class(b, _)) => self.extends_array(*b),
             (_, Ty::Array(b)) => self.array_item(actual).is_some_and(|a| self.fits(&a, b, depth + 1)),
             (Ty::Object(props), Ty::Object(_) | Ty::Interface(_)) => {
-                let known = self.props(expected).unwrap_or_default();
+                let Some(known) = self.props(expected).filter(|k| !k.is_empty()) else { return true };
+                if known.iter().any(|(n, _)| !known.is_optional(n) && !props.iter().any(|(p, _)| p == n)) {
+                    return false;
+                }
                 let find = |name: &str| known.iter().find(|(n, _)| n == name).map(|(_, t)| t);
                 let any_known = props.is_empty() || props.iter().any(|(n, _)| find(n).is_some());
                 any_known && props.iter().all(|(n, t)| find(n).is_none_or(|e| self.fits(t, e, depth + 1)))
@@ -569,7 +717,8 @@ impl<'a> World<'a> {
     fn is_subclass(self, class: Def<'a>, of: Def<'a>) -> bool {
         let mut at = class;
         for _ in 0..MAX_DEPTH {
-            if at.same(of) {
+            // a library file that is open in its own project is there twice
+            if at.same(of) || at.file.path == of.file.path && class_name(at) == class_name(of) {
                 return true;
             }
             match (self.base(at), at.kind()) {
@@ -588,10 +737,42 @@ impl<'a> World<'a> {
             return true;
         }
         if let Ty::Union(members) = actual {
-            return members.iter().all(|m| self.fits_flattened(m, item, depth + 1));
+            return members.iter().any(|m| self.fits_flattened(m, item, depth + 1));
         }
         self.array_item(actual).is_some_and(|inner| self.fits_flattened(&inner, item, depth + 1))
     }
+}
+
+/// The object literal `this` stands for: the one with the method around it.
+fn this_object(this: Def<'_>) -> Option<Def<'_>> {
+    let t = this.tree();
+    let is_method = |a: &Id| matches!(t.kind(*a), Kind::Function { kind, .. } if *kind != FnKind::Arrow);
+    let prop = t.parent(t.ancestors(this.id).find(is_method)?)?;
+    matches!(t.kind(prop), Kind::Prop { .. }).then(|| t.parent(prop).map(|o| this.at(o)))?
+}
+
+/// The function an object literal or the fields of a class have under a name.
+fn function_in<'a>(owner: Def<'a>, name: &str) -> Option<Def<'a>> {
+    let t = owner.tree();
+    let (Kind::Object(items) | Kind::Class { members: items, .. }) = owner.kind() else { return None };
+    items.iter().find_map(|i| match t.kind(*i) {
+        Kind::Prop { key, value, computed: false, .. } | Kind::Member { key, value: Some(value), .. }
+            if t.key_name(*key).as_deref() == Some(name) && t.is_function(*value) =>
+        {
+            Some(owner.at(*value))
+        }
+        _ => None,
+    })
+}
+
+fn class_name(class: Def<'_>) -> Option<&str> {
+    let Kind::Class { name, .. } = class.kind() else { return None };
+    class.tree().name((*name)?)
+}
+
+fn is_static(method: Def<'_>) -> bool {
+    let t = method.tree();
+    t.parent(method.id).is_some_and(|m| t.src(m).starts_with("static"))
 }
 
 fn widen(ty: Ty<'_>) -> Ty<'_> {

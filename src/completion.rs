@@ -41,7 +41,7 @@ pub fn complete(context: &Context<'_>, text: &str, caret: usize) -> CompletionLi
         libraries: context.libraries,
         types: context.types,
     };
-    if world.is_library_source() || file.tree.in_comment(caret as u32) {
+    if file.tree.in_comment(caret as u32) {
         return CompletionList::default();
     }
     let node = innermost(&file, caret as u32);
@@ -73,7 +73,7 @@ pub fn complete(context: &Context<'_>, text: &str, caret: usize) -> CompletionLi
         return CompletionList::default();
     }
     let mut list = library_names(world, node, text, start, caret);
-    if !context.typed {
+    if !context.typed && !world.is_library_source() {
         list.items.extend(globals(world, node));
     }
     list
@@ -160,7 +160,7 @@ fn innermost(file: &File, caret: u32) -> Id {
             (n.start < caret || n.start == caret && word_after) && (caret < n.end || caret == n.end && word_before)
         };
         // a shorthand's key and value are at the same place; the last one is the value
-        match t.children(at).into_iter().filter(holds).next_back() {
+        match t.children(at).into_iter().rfind(holds) {
             Some(child) => at = child,
             None => return at,
         }
@@ -194,7 +194,11 @@ fn enum_values(world: World<'_>, node: Id, typed: bool) -> Vec<CompletionItem> {
     let n = world.file.tree.node(node);
     let quoted = world.file.range(n.start + 1, n.end - 1);
     let mut out: Vec<CompletionItem> = Vec::new();
-    for ty in world.object_types(&ty) {
+    let t = &world.file.tree;
+    // a string where an array belongs is no item of it
+    let in_array = t.parent(node).is_some_and(|p| matches!(t.kind(p), Kind::Array(_)));
+    let types = if in_array { world.object_types(&ty) } else { ty.members().to_vec() };
+    for ty in types {
         if let Ty::Lit(text) = ty {
             let mut item = CompletionItem::new(&text, CompletionKind::EnumMember);
             item.replace = Some(quoted);
@@ -234,11 +238,12 @@ fn keys(world: World<'_>, object: Id, start: u32, caret: u32, typed: bool, exact
         return Vec::new();
     }
     let mut out: Vec<CompletionItem> = Vec::new();
-    for (name, ty) in world.object_types(&ty).iter().filter_map(|o| world.props(o)).flatten() {
-        if others.contains(&name) || out.iter().any(|i| i.label == name) || !name.chars().all(is_word) {
+    let records: Vec<_> = world.object_types(&ty).iter().filter_map(|o| world.props(o)).collect();
+    for (name, ty) in records.iter().flat_map(|r| r.iter()) {
+        if others.contains(name) || out.iter().any(|i| i.label == *name) || !name.chars().all(is_word) {
             continue;
         }
-        let mut item = CompletionItem::new(&name, CompletionKind::Property);
+        let mut item = CompletionItem::new(name, CompletionKind::Property);
         let some = union(ty.members().iter().filter(|m| !matches!(m, Ty::Nothing)).cloned());
         item.detail = (!ty.is_unknown()).then(|| some.text());
         item.sort_text = Some(format!("0{:03}", out.len()));
@@ -256,9 +261,14 @@ fn library_names(world: World<'_>, at: Id, text: &str, start: usize, caret: usiz
     let typed = &text[start..caret];
     let in_scope = |name: &str| world.file.lookup(name, at).is_some() || world.is_project_global(name);
     let mut found = Vec::new();
-    for library in world.libraries {
+    let t = &world.file.tree;
+    // a default value in a pattern: the import would be used before it is there
+    if t.ancestors(at).any(|a| matches!(t.kind(a), Kind::ObjectPattern { .. })) {
+        return CompletionList::default();
+    }
+    for library in world.foreign_libraries() {
         let symbols = library.symbols.iter().filter(|(name, _)| !in_scope(name));
-        found.extend(symbols.map(|(name, symbol)| (&**library, name, symbol)));
+        found.extend(symbols.map(|(name, symbol)| (library, name, symbol)));
     }
     let incomplete = found.len() > MAX_ITEMS;
     if incomplete {

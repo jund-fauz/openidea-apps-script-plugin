@@ -12,6 +12,7 @@ mod imports;
 mod plugin;
 mod speed;
 mod typings;
+mod versions;
 
 /// A project with one library, `MASTER`.
 #[derive(Default)]
@@ -68,7 +69,10 @@ pub fn marked(text: &str) -> (String, Vec<String>) {
     let mut out = String::new();
     let mut rest = text;
     while let Some((before, after)) = rest.split_once("[[") {
-        let (mark, after) = after.split_once("]]").expect("closed mark");
+        // the last two of `]]]`, so that a marked array keeps its own bracket
+        let end = after.find("]]").expect("closed mark");
+        let end = end + after[end..].chars().take_while(|c| *c == ']').count() - 2;
+        let (mark, after) = (&after[..end], &after[end + 2..]);
         out.push_str(before);
         out.push_str(mark);
         marks.push(mark.to_owned());

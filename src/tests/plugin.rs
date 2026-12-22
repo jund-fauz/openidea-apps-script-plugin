@@ -1,18 +1,21 @@
 use openidea_plugin::mock::MockHost;
 use openidea_plugin::providers::Providers;
 use openidea_plugin::language_features::LanguageFeatures;
+use openidea_plugin::ProcessOutput;
 use openidea_plugin::{ContextValue, Event, NotificationLevel, Plugin, Position, Range, StatusMenuEntry};
 
 use crate::plugin::Main;
 
 const ROOT: &str = "/work/script";
 const LIB: &str = "/work/master";
-const CAPABILITIES: [&str; 6] =
-    ["project.read", "editor.read", "storage", "events", "editor.write", "project.write"];
+const CAPABILITIES: [&str; 8] = [
+    "project.read", "editor.read", "storage", "events", "editor.write", "process:clasp", "clipboard", "project.write",
+];
 const TYPES: &str = "node_modules/@types/google-apps-script";
-const COMMANDS: [&str; 11] = [
+const COMMANDS: [&str; 15] = [
     "enable", "disable", "manage", "import-library", "configure", "create-jsconfig", "optimize-imports",
     "toggle-library", "open-folder", "show-permissions", "show-settings",
+    "change-version", "set-up-clasp", "toggle-base", "retry-versions",
 ];
 
 fn host_with(capabilities: &[&str]) -> MockHost {
@@ -71,10 +74,10 @@ fn said(host: &MockHost, title: &str, body: &str) -> bool {
 fn the_environment_is_toggled_per_project() {
     let host = host();
     let mut main = enabled(&host);
-    assert!(said(&host, "Apps Script Environment Enabled", "Active libraries: google-apps-script, MASTER"));
+    assert!(said(&host, "Apps Script Environment Enabled", "Active libraries: @types/google-apps-script, MASTER"));
     let status = |h: &MockHost| h.status_items()["environment"].clone();
     assert_eq!(status(&host).text, "GAS: ON (2)");
-    assert!(status(&host).tooltip.unwrap().contains("Active: google-apps-script, MASTER"));
+    assert!(status(&host).tooltip.unwrap().contains("Active: @types/google-apps-script, MASTER"));
     assert_eq!(host.context_keys()["enabled"], ContextValue::Flag(true));
     let menu = host.status_menu("environment");
     assert!(menu.iter().any(|e| matches!(e, StatusMenuEntry::Action { label, argument: Some(a), .. }
@@ -84,7 +87,7 @@ fn the_environment_is_toggled_per_project() {
     assert_eq!(status(&host).text, "GAS: ON");
     run(&mut main, &host, "toggle-library", Some("MASTER"));
     run(&mut main, &host, "disable", None);
-    assert!(said(&host, "Apps Script Environment Disabled", "Disabled libraries: google-apps-script, MASTER"));
+    assert!(said(&host, "Apps Script Environment Disabled", "Disabled libraries: @types/google-apps-script, MASTER"));
     assert_eq!(status(&host).text, "GAS: OFF");
     assert_eq!(host.context_keys()["enabled"], ContextValue::Flag(false));
 }
@@ -200,7 +203,7 @@ fn a_library_outside_open_projects_can_be_opened() {
         host.answer_next_prompt(Some(&[answer]));
     }
     run(&mut main, &host, "import-library", None);
-    assert!(said(&host, "Apps Script library OTHER", "is not in an open project"));
+    assert!(said(&host, "Apps Script library OTHER", "is not in an open project, nor in a folder the plugin may read"));
     let action = host.notifications_with_actions().last().unwrap().actions[0].clone();
     run(&mut main, &host, &action.command, action.argument.as_deref());
     assert_eq!(host.opened_projects(), [("D:/elsewhere/lib".to_owned(), true)]);
@@ -210,11 +213,11 @@ fn a_library_outside_open_projects_can_be_opened() {
 fn libraries_are_renamed_and_removed_everywhere() {
     let host = host();
     let mut main = enabled(&host);
-    for answer in ["MASTER", "rename", "google-apps-script", "MAIN"] {
+    for answer in ["MASTER", "rename", "@types/google-apps-script", "MAIN"] {
         host.answer_next_prompt(Some(&[answer]));
     }
     run(&mut main, &host, "configure", None);
-    assert!(host.status_items()["environment"].tooltip.as_ref().unwrap().contains("Active: google-apps-script, MAIN"));
+    assert!(host.status_items()["environment"].tooltip.as_ref().unwrap().contains("Active: @types/google-apps-script, MAIN"));
     for answer in ["MAIN", "remove", "true"] {
         host.answer_next_prompt(Some(&[answer]));
     }
@@ -228,7 +231,7 @@ fn names_are_checked() {
     use crate::environment::{LibraryConfig, name_problem};
     let all = [LibraryConfig { name: "MASTER".into(), ..LibraryConfig::default() }];
     assert_eq!(name_problem("", None, &all).unwrap(), "Library name cannot be empty.");
-    assert!(name_problem("google-apps-script", None, &all).unwrap().contains("is reserved"));
+    assert!(name_problem("@types/google-apps-script", None, &all).unwrap().contains("is reserved"));
     assert_eq!(name_problem("MASTER", None, &all).unwrap(), "A library named 'MASTER' is already configured.");
     assert!(name_problem("a b", None, &all).is_some());
     assert_eq!(name_problem("MASTER", Some("MASTER"), &all), None);
@@ -239,26 +242,52 @@ fn read(host: &MockHost, path: &str) -> Option<String> {
     openidea_plugin::host::project_of(ROOT)?.read_file(path).ok()
 }
 
+fn json(text: &str) -> serde_json::Value {
+    serde_json::from_str(text).unwrap()
+}
+
+fn generated(name: &str) -> String {
+    openidea_plugin::host::fs::read_file(name).unwrap()
+}
+
+fn base_path(host: &MockHost) -> String {
+    json(&read(host, "jsconfig.json").unwrap())["extends"].as_str().unwrap().to_owned()
+}
+
 #[test]
-fn jsconfig_is_only_written_after_a_yes() {
+fn enabling_connects_the_types() {
     let host = host();
     let mut main = enabled(&host);
-    host.answer_next_prompt(None);
-    run(&mut main, &host, "create-jsconfig", None);
-    assert_eq!(read(&host, "jsconfig.json"), None);
-
-    host.answer_next_prompt(Some(&["true"]));
-    run(&mut main, &host, "create-jsconfig", None);
-    let config: serde_json::Value = serde_json::from_str(&read(&host, "jsconfig.json").unwrap()).unwrap();
-    let base = config["extends"].as_str().unwrap().to_owned();
-    let generated = |name: &str| openidea_plugin::host::fs::read_file(name).unwrap();
+    let base = base_path(&host);
     assert!(generated(&base).contains("MASTER.js"));
-    let library = base.replace("base.json", "MASTER.js");
-    assert!(generated(&library).contains("return { Box, response }"));
+    assert!(generated(&base.replace("base.json", "MASTER.js")).contains("return { Box, response }"));
+    // nothing is left to do
+    assert!(host.notifications_with_actions().is_empty(), "{:?}", titles(&host));
 
-    // turning the environment off takes the types away
+    // turning the environment off takes the types away, and leaves what the IDE assumes itself
     run(&mut main, &host, "disable", None);
     assert!(!generated(&base).contains("MASTER.js"));
+    assert_eq!(json(&generated(&base))["compilerOptions"]["moduleDetection"], "force");
+    assert!(json(&generated(&base))["compilerOptions"]["lib"].is_null());
+}
+
+#[test]
+fn a_project_enabled_before_is_connected_when_it_is_read() {
+    let host = host();
+    openidea_plugin::host::storage::set(&format!("project:{ROOT}"), r#"{"enabled":true,"active":[],"typed":false}"#).unwrap();
+    let mut main = Main::default();
+    event(&mut main, &host, Event::EditorFocused(None));
+    assert!(read(&host, "jsconfig.json").is_some());
+    assert!(json(&host.storage()[&format!("project:{ROOT}")])["typed"].as_bool().unwrap());
+}
+
+#[test]
+fn a_file_of_another_computer_is_renewed() {
+    let host = host();
+    let old = crate::typings::jsconfig("C:/Users/other/p0123456789abcdef.base.json", &[]);
+    host.add_file("jsconfig.json", &old);
+    enabled(&host);
+    assert!(!base_path(&host).contains("other"));
 }
 
 #[test]
@@ -268,44 +297,196 @@ fn types_come_with_the_plugin() {
     host.set_project_root(Some(ROOT));
     let mut main = Main::default();
     run(&mut main, &host, "enable", None);
-    // nothing is missing: the only offer is to connect the types to the editor
     assert!(titles(&host).iter().all(|(level, ..)| *level == NotificationLevel::Info));
-    let action = host.notifications_with_actions().last().unwrap().actions[0].clone();
-    host.answer_next_prompt(Some(&["true"]));
-    run(&mut main, &host, &action.command, action.argument.as_deref());
-    let config: serde_json::Value = serde_json::from_str(&read(&host, "jsconfig.json").unwrap()).unwrap();
-    let base = config["extends"].as_str().unwrap().to_owned();
-    let generated: serde_json::Value =
-        serde_json::from_str(&openidea_plugin::host::fs::read_file(&base).unwrap()).unwrap();
+    // without a library, importing one is the next step
+    assert_eq!(host.notifications_with_actions().last().unwrap().actions[0].command, "import-library");
+    let base = base_path(&host);
     let name = crate::typings::BUNDLED_NAME;
-    assert!(generated["files"].as_array().unwrap().iter().any(|f| f == name), "{generated}");
+    assert!(json(&generated(&base))["files"].as_array().unwrap().iter().any(|f| f == name));
     let copy = format!("{}/{name}", base.rsplit_once('/').unwrap().0);
-    assert!(openidea_plugin::host::fs::read_file(&copy).unwrap().contains("declare var SpreadsheetApp"));
-
-    // once connected, there is nothing left to offer
-    let offers = host.notifications_with_actions().len();
-    run(&mut main, &host, "disable", None);
-    run(&mut main, &host, "enable", None);
-    assert_eq!(host.notifications_with_actions().len(), offers);
+    assert!(generated(&copy).contains("declare var SpreadsheetApp"));
 }
 
 #[test]
 fn an_existing_configuration_is_left_alone() {
     let host = host();
-    let mut main = enabled(&host);
     host.add_file("tsconfig.json", "{}");
-    run(&mut main, &host, "create-jsconfig", None);
+    enabled(&host);
     assert_eq!(read(&host, "tsconfig.json").unwrap(), "{}");
     assert_eq!(read(&host, "jsconfig.json"), None);
-    assert!(said(&host, "Apps Script jsconfig.json", "\"extends\": "));
+    assert!(said(&host, "Apps Script Environment Enabled", "\"extends\": "));
 }
 
 #[test]
 fn without_the_permission_nothing_is_written() {
-    let host = host_with(&CAPABILITIES[..5]);
-    let mut main = enabled(&host);
-    host.answer_next_prompt(Some(&["true"]));
-    run(&mut main, &host, "create-jsconfig", None);
+    let host = host_with(&CAPABILITIES[..7]);
+    enabled(&host);
     assert_eq!(host.notifications_with_actions().last().unwrap().actions[0].command, "show-permissions");
     assert_eq!(read(&host, "jsconfig.json"), None);
+}
+
+#[test]
+fn the_types_and_each_library_are_switched_on_their_own() {
+    let host = host();
+    let mut main = enabled(&host);
+    let text = |h: &MockHost| h.status_items()["environment"].text.clone();
+    run(&mut main, &host, "toggle-base", None);
+    assert_eq!(text(&host), "GAS: ON");
+    assert!(host.status_items()["environment"].tooltip.as_ref().unwrap().ends_with("Active: MASTER"));
+    let base = json(&generated(&base_path(&host)));
+    assert_eq!(base["compilerOptions"]["types"], serde_json::json!([]));
+    // the environment is off once nothing of it is on
+    run(&mut main, &host, "toggle-library", Some("MASTER"));
+    assert_eq!(text(&host), "GAS: OFF");
+    // and on again with just that library
+    run(&mut main, &host, "toggle-library", Some("MASTER"));
+    assert_eq!(text(&host), "GAS: ON");
+    run(&mut main, &host, "disable", None);
+    run(&mut main, &host, "enable", None);
+    assert_eq!(text(&host), "GAS: ON (2)");
+}
+
+#[test]
+fn a_library_in_an_allowed_folder_needs_no_open_project() {
+    let mut capabilities = CAPABILITIES.to_vec();
+    capabilities.push("fs.read:/shared");
+    let host = host_with(&capabilities);
+    host.add_external_file("/shared/lib/src/Code.js", "function remote() {}");
+    host.add_external_file("/shared/lib/node_modules/x.js", "function hidden() {}");
+    let mut main = Main::default();
+    for answer in ["REMOTE", "folder", "/shared/lib"] {
+        host.answer_next_prompt(Some(&[answer]));
+    }
+    run(&mut main, &host, "import-library", None);
+    assert!(said(&host, "Apps Script library REMOTE", "1 functions, classes and constants are available."));
+    run(&mut main, &host, "enable", None);
+    let path = open(&mut main, &host, "Kode.js", "later()");
+    assert!(!host.diagnostics().contains_key(&path) || host.diagnostics()[&path].is_empty());
+    host.add_external_file("/shared/lib/src/Code.js", "function later() {}");
+    let data = r#"{"created":[],"modified":["/shared/lib/src/Code.js"],"removed":[]}"#;
+    event(&mut main, &host, Event::from_other("watched-files-changed".into(), data.into()));
+    assert_eq!(host.diagnostics()[&path].len(), 1);
+}
+
+#[test]
+fn an_older_documentation_url_is_kept() {
+    let _host = host();
+    openidea_plugin::host::storage::set("libraries", r#"[{"name":"A","paths":["/a"],"auto_enable":true,"doc_url":"https://a.test"}]"#).unwrap();
+    assert_eq!(crate::environment::libraries()[0].doc_urls, ["https://a.test"]);
+}
+
+// Library versions
+
+const MANIFEST: &str = r#"{
+  "dependencies": {
+    "libraries": [{
+      "userSymbol": "MASTER",
+      "libraryId": "1abc_D-e",
+      "version": "57",
+      "developmentMode": false
+    }]
+  }
+}"#;
+const PLUGIN_DIR: &str = "/openidea/plugin-data/mock/files";
+
+/// A clasp with the versions 56 to 58. What it downloads is put there beforehand, as the mock's
+/// process can't write files.
+fn with_clasp(host: &MockHost) {
+    host.add_file("appsscript.json", MANIFEST);
+    for version in 56..=58 {
+        let path = format!("{PLUGIN_DIR}/versions/1abc_D-e/{version}/Code.js");
+        host.add_external_file(&path, &format!("function only{version}() {{}}"));
+    }
+    host.on_process("clasp", |args, _| {
+        let list = r#"[{"versionNumber":56,"description":"old"},{"versionNumber":58},{"versionNumber":57}]"#;
+        let stdout = if args[0] == "list-versions" { list } else { "{}" };
+        Ok(ProcessOutput { status: Some(0), stdout: stdout.into(), stderr: String::new() })
+    });
+}
+
+fn download(main: &mut Main, host: &MockHost) {
+    assert!(host.timers().contains_key("versions"));
+    event(main, host, Event::Timer("versions".into()));
+}
+
+fn menu_has(host: &MockHost, text: &str) -> bool {
+    host.status_menu("environment").iter().any(|e| matches!(e, StatusMenuEntry::Action { label, .. } if label.contains(text)))
+}
+
+#[test]
+fn a_library_uses_the_version_of_the_manifest() {
+    let host = host();
+    with_clasp(&host);
+    host.add_file(&format!("{LIB}/index.d.ts"), "interface Extra { a: string }");
+    let mut main = enabled(&host);
+    assert!(menu_has(&host, "MASTER (v57, not loaded) [auto]"));
+    download(&mut main, &host);
+    assert!(menu_has(&host, "✓ MASTER (v57) [auto]"));
+    assert!(host.status_items()["environment"].tooltip.as_ref().unwrap().contains("MASTER v57"));
+    let path = open(&mut main, &host, "Kode.js", "only57()\nresponse()");
+    let found: Vec<_> = host.diagnostics()[&path].iter().map(|d| d.message.clone()).collect();
+    assert_eq!(found, ["Function 'only57' is not imported from library MASTER"]);
+    let base = base_path(&host);
+    assert!(generated(&base.replace("base.json", "MASTER.js")).contains("only57"));
+    // clasp doesn't store declarations: they stay the library's own
+    assert!(generated(&base.replace("base.json", "MASTER.0.d.ts")).contains("interface Extra"));
+
+    // a version never changes, so it is downloaded once
+    let runs = host.process_runs().len();
+    event(&mut main, &host, Event::Timer("versions".into()));
+    assert_eq!(host.process_runs().len(), runs);
+}
+
+#[test]
+fn the_version_is_changed_in_the_manifest() {
+    let host = host();
+    with_clasp(&host);
+    let mut main = enabled(&host);
+    download(&mut main, &host);
+    host.answer_next_prompt(Some(&["56"]));
+    run(&mut main, &host, "change-version", Some("MASTER"));
+    assert_eq!(read(&host, "appsscript.json").unwrap(), MANIFEST.replace("57", "56"));
+    download(&mut main, &host);
+    assert!(menu_has(&host, "MASTER (v56)"));
+    host.answer_next_prompt(Some(&["0"]));
+    run(&mut main, &host, "change-version", None);
+    assert!(menu_has(&host, "MASTER (HEAD)"));
+    let path = open(&mut main, &host, "Kode.js", "response()");
+    assert_eq!(host.diagnostics()[&path].len(), 1);
+}
+
+#[test]
+fn a_changed_manifest_is_noticed() {
+    let host = host();
+    with_clasp(&host);
+    let mut main = enabled(&host);
+    download(&mut main, &host);
+    host.add_file("appsscript.json", &MANIFEST.replace("57", "58"));
+    let data = format!(r#"{{"project":"{ROOT}","created":[],"modified":["{ROOT}/appsscript.json"],"removed":[]}}"#);
+    event(&mut main, &host, Event::from_other("files-changed".into(), data));
+    download(&mut main, &host);
+    assert!(menu_has(&host, "MASTER (v58)"));
+}
+
+#[test]
+fn a_failed_download_is_reported_once_and_uses_the_own_files() {
+    let host = host();
+    with_clasp(&host);
+    host.on_process("clasp", |_, _| {
+        Ok(ProcessOutput { status: Some(1), stdout: String::new(), stderr: "No credentials found.".into() })
+    });
+    let mut main = enabled(&host);
+    download(&mut main, &host);
+    let count = |h: &MockHost| h.notifications_with_actions().len();
+    let shown = host.notifications_with_actions().last().unwrap().clone();
+    assert!(shown.notification.body.starts_with("MASTER v57: clasp is not logged in. The library's own files"));
+    assert_eq!(shown.actions.iter().map(|a| a.command.as_str()).collect::<Vec<_>>(), ["set-up-clasp", "retry-versions"]);
+    let path = open(&mut main, &host, "Kode.js", "response()");
+    assert_eq!(host.diagnostics()[&path].len(), 1);
+    let before = count(&host);
+    event(&mut main, &host, Event::Timer("versions".into()));
+    assert_eq!(count(&host), before);
+    run(&mut main, &host, "retry-versions", None);
+    download(&mut main, &host);
+    assert_eq!(count(&host), before + 1);
 }

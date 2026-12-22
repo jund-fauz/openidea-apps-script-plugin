@@ -369,7 +369,7 @@ fn flattened_parameters_report_wrong_items() {
     ] {
         assert_eq!(problems(call).len(), 1, "{call}: {:?}", problems(call));
     }
-    let message = "Argument type number[] is not assignable to parameter type Request | Request[]";
+    let message = "Argument type number[] is not assignable to parameter type Schema.Request | Schema.Request[]";
     assert_eq!(problems("addRequests(prots)"), [message]);
 }
 
@@ -384,6 +384,302 @@ fn flattened_parameters_report_unknown_keys() {
         "addRequests(prots.map(prot => ({ addRange: { range: { sheetId: 1, bad: 1 } } })))",
         "addRequests({ bad: 1 })",
     ] {
-        assert_eq!(problems(call), ["Unknown key 'bad' in an object for parameter type Request"], "{call}");
+        assert_eq!(problems(call), ["Unknown key 'bad' in an object for parameter type Schema.Request"], "{call}");
     }
+}
+
+// What follows was read off the original plugin, run on the same code.
+
+const ONOFF: &str = "/** @param {On|Off} o */
+function onoff(o) {}
+/** @param {{mode: On|Off, n: number}} o */
+function required(o) {}
+/** @param {(On|Off)[]} o */
+function list(o) {}
+/** @param {{mode?: On|Off}[]} o */
+function objects(o) {}
+/** @param {{mode?: On|Off, n?: string}} o */
+function restObjects(...o) {}
+/** @param {On|Off} o */
+function restEnum(...o) {}
+class Box {
+  /** @type {On|Off} */
+  mode = 'On'
+  /** @param {On|Off} o */
+  static make(o) {}
+  /** @param {On|Off} o */
+  set(o) {}
+}";
+
+fn check_onoff(text: &str, messages: &[&str]) {
+    check_in(&Fixture::master(ONOFF), text, messages);
+}
+
+#[test]
+fn missing_keys_and_lists() {
+    let mode = "Property type 'X' is not assignable to type 'On' | 'Off'";
+    let required = "parameter type {mode: ('On' | 'Off'), n: number}";
+    check_onoff(
+        "MASTER.required([[{mode: 'On'}]])
+MASTER.required({mode: 'On', n: 1})
+MASTER.required({mode: 'On', n: 1, extra: 2})
+MASTER.required([[{}]])
+MASTER.required({mode: [['X']]})
+MASTER.list(['On'])
+MASTER.list(['X'])
+MASTER.list([])
+MASTER.list([['On']])
+MASTER.objects([{mode: 'On'}])
+MASTER.objects([[{mode: 'On'}]])
+MASTER.restObjects({mode: 'On'})
+MASTER.restObjects({mode: [['X']], n: 1})
+MASTER.restObjects({n: 1})
+MASTER.restEnum('X')",
+        &[
+            &format!("Argument type {{mode: string}} is not assignable to {required}"),
+            &format!("Argument type {{}} is not assignable to {required}"),
+            mode,
+            "Argument type 'On' is not assignable to parameter type ('On' | 'Off')[]",
+            "Argument type {mode: string} is not assignable to parameter type {mode?: ('On' | 'Off')}[]",
+            mode,
+        ],
+    );
+    let nested = Fixture::master(ONOFF).check("MASTER.objects([{mode: 'X'}])", |w| {
+        checks::diagnostics(w).into_iter().map(|d| d.message).collect::<Vec<_>>()
+    });
+    let whole = "Argument type [{mode: string}] is not assignable to parameter type {mode?: ('On' | 'Off')}[]";
+    assert_eq!(nested, [whole, mode]);
+}
+
+#[test]
+fn methods_and_fields() {
+    check_onoff(
+        "const { Box } = MASTER
+Box.make([['X']])
+new Box().set([['X']])
+const box = new Box()
+box.set([['X']])
+box.mode = [['X']]
+box.mode = 'On'
+class Own {
+  /** @type {On|Off} */
+  mode = [['X']]
+  /** @param {On|Off} o */
+  constructor(o) { this.mode = [['Y']]; this.set([['Z']]) }
+  /** @param {On|Off} o */
+  set(o) {}
+}
+class Sub extends Own { run() { super.set([['Y']]) } }
+function make() { return new Sub() }
+make().set([['W']])
+const obj = {
+  /** @param {On|Off} o */
+  go(o) { this.go([['X']]) }
+}",
+        &[
+            "Argument type 'X' is not assignable to parameter type 'On' | 'Off'",
+            "Argument type 'X' is not assignable to parameter type 'On' | 'Off'",
+            "Argument type 'X' is not assignable to parameter type 'On' | 'Off'",
+            "Assigned expression type 'X' is not assignable to type 'On' | 'Off'",
+            "Initializer type 'X' is not assignable to variable type 'On' | 'Off'",
+            "Assigned expression type 'Y' is not assignable to type 'On' | 'Off'",
+            "Argument type 'Z' is not assignable to parameter type 'On' | 'Off'",
+            "Argument type 'Y' is not assignable to parameter type 'On' | 'Off'",
+            "Argument type 'W' is not assignable to parameter type 'On' | 'Off'",
+            "Argument type 'X' is not assignable to parameter type 'On' | 'Off'",
+        ],
+    );
+}
+
+#[test]
+fn defaults_and_null() {
+    check_onoff(
+        "/** @param {On|Off} o */
+function f(o = [['X']]) { o = [['Y']]; o = 'On' }
+/** @param {{mode?: On|Off}} o */
+function g(o = {mode: [['X']]}) {}
+/** @param {{mode?: On|Off}} o */
+function h({ mode = [['X']] } = {}) {}
+f([[null]])
+f(undefined)
+f()
+/** @type {On|Off|null} */
+let y = null
+/** @param {{a?: On|Off, s?: string, l?: string[], u?: string|null}} o */
+function k(o) {}
+k({a: [[null]], s: [[null]], l: null, u: null})",
+        &[
+            "Initializer type 'X' is not assignable to variable type 'On' | 'Off'",
+            "Assigned expression type 'Y' is not assignable to type 'On' | 'Off'",
+            "Property type 'X' is not assignable to type 'On' | 'Off'",
+            "Initializer type 'X' is not assignable to variable type 'On' | 'Off'",
+            "Argument type null is not assignable to parameter type 'On' | 'Off'",
+            "Property type null is not assignable to type 'On' | 'Off'",
+            "Property type null is not assignable to type string",
+        ],
+    );
+}
+
+#[test]
+fn a_value_that_may_fit_is_not_reported() {
+    check_onoff(
+        "const { onoff } = MASTER
+/** @param {string} s */
+function a(s) { onoff(s) }
+/** @param {On|Off|Auto} s */
+function c(s) { if (s === 'Auto') return; onoff(s) }
+/** @param {Auto|Other} s */
+function d(s) { onoff([[s]]) }
+/** @param {number|On} s */
+function e(s) { onoff(s) }
+onoff('On' + 1)
+onoff([[1]])
+onoff([[{}]])
+onoff([[[]]])
+onoff([[!x]])",
+        &[
+            "Argument type 'Auto' | 'Other' is not assignable to parameter type 'On' | 'Off'",
+            "Argument type number is not assignable to parameter type 'On' | 'Off'",
+            "Argument type {} is not assignable to parameter type 'On' | 'Off'",
+            "Argument type any[] is not assignable to parameter type 'On' | 'Off'",
+            "Argument type boolean is not assignable to parameter type 'On' | 'Off'",
+        ],
+    );
+}
+
+#[test]
+fn typedefs_with_optional_properties() {
+    let whole = "is not assignable to parameter type {mode: ('On' | 'Off'), n?: number}";
+    check_onoff(
+        "/**
+ * @typedef {Object} Opts
+ * @property {On|Off} mode
+ * @property {number} [n]
+ */
+/** @param {Opts} o */
+function f(o) {}
+f({mode: 'On', zz: 'a'})
+f([[{n: 1}]])
+f({mode: 'On', n: [['a']]})",
+        &[
+            &format!("Argument type {{n: number}} {whole}"),
+            "Property type 'a' is not assignable to type number",
+        ],
+    );
+}
+
+#[test]
+fn library_sources_are_checked() {
+    let f = Fixture::master(ONOFF);
+    let own = super::file("/lib/master.js", &format!("{ONOFF}\nonoff('X')"));
+    assert_eq!(checks::diagnostics(f.world(&own)).len(), 1);
+}
+
+#[test]
+fn texts_for_flattened_parameters() {
+    let request = "is not assignable to parameter type Schema.Request | Schema.Request[]";
+    let mixed = "is not assignable to parameter type string | Schema.Request | (string | Schema.Request)[]";
+    let cases = [
+        ("addRequests({ addRange: 1 })", format!("Argument type {{addRange: number}} {request}")),
+        ("addRequests([1, 'a'])", format!("Argument type (number | string)[] {request}")),
+        ("addRequests('a')", format!("Argument type 'a' {request}")),
+        ("addRequests([...[1]])", format!("Argument type number[] {request}")),
+        ("mixed({ bad: 1 })", format!("Argument type {{bad: number}} {mixed}")),
+        ("mixed(1)", format!("Argument type number {mixed}")),
+        (
+            "empty(1)",
+            "Argument type number is not assignable to parameter type Schema.Empty | Schema.Empty[]".to_owned(),
+        ),
+        (
+            "addSheetRequests({ bad: 1 })",
+            "Unknown key 'bad' in an object for parameter type GoogleAppsScript.Sheets.Schema.Request".to_owned(),
+        ),
+    ];
+    for (call, message) in cases {
+        assert_eq!(problems(call), [message], "{call}");
+    }
+    for call in ["addRequests({ addRange: {}, ['a' + 1]: 1 })", "addRequests(null)", "addRequests(x ? 1 : { addRange: {} })", "addRequests([])"] {
+        assert_eq!(problems(call), Vec::<String>::new(), "{call}");
+    }
+}
+
+#[test]
+fn flattened_types_written_in_place() {
+    let items = "parameter type {id: number, name?: string} | {id: number, name?: string}[]";
+    let strings = "parameter type string | string[]";
+    let enums = "parameter type 'On' | 'Off' | ('On' | 'Off')[]";
+    check_onoff(
+        "/** @param {{id: number, name?: string}} items */
+function f(...items) { return items.flat() }
+f({ id: 1 }, [[{ name: 'a' }]], [[[{ name: 'a' }]]], { id: 1, [[bad]]: 2 })
+/** @param {string} items */
+function g(...items) { return items.flat() }
+g('a', ['b'], [[1]], [[[1]]], [[null]], [[{ a: 1 }]], x ? 1 : 'a', ['a', 1])
+/** @param {On|Off} items */
+function h(...items) { return items.flat() }
+h('On', ['On'], [['X']], [[['X']]], [[null]])",
+        &[
+            &format!("Argument type {{name: string}} is not assignable to {items}"),
+            &format!("Argument type [{{name: string}}] is not assignable to {items}"),
+            "Unknown key 'bad' in an object for parameter type {id: number, name?: string}",
+            &format!("Argument type number is not assignable to {strings}"),
+            &format!("Argument type number[] is not assignable to {strings}"),
+            &format!("Argument type null is not assignable to {strings}"),
+            &format!("Argument type {{a: number}} is not assignable to {strings}"),
+            &format!("Argument type 'X' is not assignable to {enums}"),
+            &format!("Argument type string[] is not assignable to {enums}"),
+            &format!("Argument type null is not assignable to {enums}"),
+        ],
+    );
+}
+
+#[test]
+fn an_array_for_a_parameter_that_is_not_flattened_is_left_to_the_language_server() {
+    assert_eq!(problems("addEach(prots.map(prot => ({ addRange: {} })))"), Vec::<String>::new());
+}
+
+#[test]
+fn defaults_without_a_required_key() {
+    let whole = "is not assignable to variable type {mode: ('On' | 'Off' | null)}";
+    check_onoff(
+        "/** @param {{mode: On|Off|null}} o */
+function a(o = [[{}]]) {}
+/** @param {{mode: On|Off|null}} o */
+function b({ mode = null } = {}) {}",
+        &[&format!("Initializer type {{}} {whole}")],
+    );
+}
+
+#[test]
+fn lowercase_types_are_no_constants() {
+    check_onoff(
+        "const object = 'OBJECT', array = 'ARRAY'
+/** @param {{wrap: object|array|null}} o */
+function a(o = {}) {}
+a({wrap: 'X'})
+a({wrap: {}})
+/** @param {array|Date} p */
+function b(p) {}
+b([])
+b(new Date())
+/** @param {object|On} p */
+function c(p) {}
+c({})
+c('X')",
+        &[],
+    );
+}
+
+#[test]
+fn a_class_fits_itself_in_another_copy_of_its_file() {
+    let source = "const Kind = 'KIND'
+class Values {}
+/** @return {Values} */
+function make() { return new Values() }
+/** @param {Kind|Values} v */
+function take(v) {}
+";
+    let f = Fixture::master(source);
+    let own = super::file("/lib/master.js", &format!("{source}take(MASTER.make())"));
+    assert_eq!(checks::diagnostics(f.world(&own)), []);
 }

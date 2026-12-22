@@ -472,15 +472,21 @@ impl Convert {
                     items.push(self.target_default(element));
                 }
                 items.extend(a.rest.as_ref().map(|r| self.target(&r.target)));
-                Kind::Other(items)
+                Kind::ArrayPattern(items)
             }
             ox::AssignmentTarget::ObjectAssignmentTarget(o) => {
                 let mut items = Vec::new();
                 for p in &o.properties {
                     match p {
                         ox::AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(p) => {
-                            items.push(self.add(p.binding.span, Kind::Ident(p.binding.name.to_string())));
-                            items.extend(p.init.as_ref().map(|e| self.expr(e)));
+                            let target = self.add(p.binding.span, Kind::Ident(p.binding.name.to_string()));
+                            items.push(match &p.init {
+                                Some(e) => {
+                                    let default = self.expr(e);
+                                    self.add(p.span, Kind::WithDefault { target, default })
+                                }
+                                None => target,
+                            });
                         }
                         ox::AssignmentTargetProperty::AssignmentTargetPropertyProperty(p) => {
                             items.push(self.target_default(&p.binding));
@@ -488,7 +494,7 @@ impl Convert {
                     }
                 }
                 items.extend(o.rest.as_ref().map(|r| self.target(&r.target)));
-                Kind::Other(items)
+                Kind::ArrayPattern(items)
             }
             _ => match t.as_simple_assignment_target() {
                 Some(s) => return self.simple_target(s),
@@ -501,8 +507,8 @@ impl Convert {
     fn target_default(&mut self, t: &ox::AssignmentTargetMaybeDefault<'_>) -> Id {
         match t {
             ox::AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(d) => {
-                let parts = vec![self.target(&d.binding), self.expr(&d.init)];
-                self.add(d.span, Kind::Other(parts))
+                let kind = Kind::WithDefault { target: self.target(&d.binding), default: self.expr(&d.init) };
+                self.add(d.span, kind)
             }
             _ => match t.as_assignment_target() {
                 Some(t) => self.target(t),

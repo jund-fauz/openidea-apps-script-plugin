@@ -115,18 +115,41 @@ fn the_fix_creates_or_extends_the_import() {
         ("const {} = MASTER\nresponse()", "const { response } = MASTER\nresponse()"),
         (
             "const {\n  a,\n  b,\n} = MASTER\nresponse()",
-            "const {\n  a,\n  b,\n  response,\n} = MASTER\nresponse()",
+            "const {\n  a,\n  b,\n  response\n} = MASTER\nresponse()",
         ),
         ("const {\n  a\n} = MASTER\nresponse()", "const {\n  a,\n  response\n} = MASTER\nresponse()"),
         (
             "/* Licence */\n\n/** Doc */\nfunction f() { response() }",
-            "/* Licence */\n\nconst { response } = MASTER\n\n/** Doc */\nfunction f() { response() }",
+            "/* Licence */\nconst { response } = MASTER\n\n/** Doc */\nfunction f() { response() }",
         ),
         (
             "/** Doc */\nfunction f() { response() }",
             "const { response } = MASTER\n\n/** Doc */\nfunction f() { response() }",
         ),
-        ("'use strict'\nresponse()", "'use strict'\n\nconst { response } = MASTER\nresponse()"),
+        ("'use strict'\nresponse()", "'use strict'\nconst { response } = MASTER\n\nresponse()"),
+        ("'use strict';\nresponse()", "'use strict';\nconst { response } = MASTER\n\nresponse()"),
+        ("// a\n'use strict'\n// b\n\nresponse()", "// a\n'use strict'\n// b\nconst { response } = MASTER\n\nresponse()"),
+        ("// note\nresponse(1)", "// note\nconst { response } = MASTER\n\nresponse(1)"),
+        ("/** Doc */\n\nresponse()", "const { response } = MASTER\n\n/** Doc */\n\nresponse()"),
+        (
+            "/** File */\n\n/** Doc */\nfunction f() { response() }",
+            "/** File */\nconst { response } = MASTER\n\n/** Doc */\nfunction f() { response() }",
+        ),
+        ("\nresponse()", "const { response } = MASTER\n\nresponse()"),
+        (
+            "const x = 1\nconst { a } = OTHER\nresponse()",
+            "const { response } = MASTER\n\nconst x = 1\nconst { a } = OTHER\nresponse()",
+        ),
+        (
+            "const { a } = foo.bar // c\n// d\nconst { b } = OTHER\nresponse()",
+            "const { a } = foo.bar // c\n// d\nconst { b } = OTHER\nconst { response } = MASTER\nresponse()",
+        ),
+        (
+            "const { a,\n  b, c } = MASTER\nresponse()",
+            "const { a,\n  b, c,\n  response } = MASTER\nresponse()",
+        ),
+        ("foo();\nfunction f() { response() }", "const { response } = MASTER;\n\nfoo();\nfunction f() { response() }"),
+        ("function f() { a(); response(); }", "const { response } = MASTER\n\nfunction f() { a(); response(); }"),
         (
             "const { a } = OTHER\nresponse()",
             "const { a } = OTHER\nconst { response } = MASTER\nresponse()",
@@ -225,4 +248,112 @@ run()";
     let f = Fixture::master(CROSS_FILE).with("Other.js", nested);
     assert_eq!(messages(&f, "const { getFileIdByName, longMonths, PasteNormal } = MASTER\n"), NONE);
     assert_eq!(messages(&f, "const { initStorage } = MASTER\n"), ["Unused constant initStorage"]);
+}
+
+// What follows was read off the original plugin, run on the same code.
+
+const KINDS: &str = "function initStorage(storage) {}
+function response(body) {}
+function flip(side) {}
+function paste(type) {}
+class Storage {}
+var PasteNormal = 'PASTE_NORMAL'
+const { fromPattern } = something, [fromArray] = something
+const Klass = class {}
+var twice = 1
+function twice(z) {}
+class Later {}
+function Later(z) {}
+function Date() {}
+function Logger() {}";
+
+#[test]
+fn kinds_of_library_names() {
+    let text = "Klass\nfromPattern\nfromArray\ntwice\nLater\nnew Date()";
+    let expected = [
+        error("Constant", "Klass"),
+        error("Constant", "fromPattern"),
+        error("Constant", "fromArray"),
+        error("Function", "twice"),
+        error("Class", "Later"),
+    ];
+    assert_eq!(missing(&Fixture::master(KINDS), text), expected);
+}
+
+#[test]
+fn names_of_the_runtime_need_no_import() {
+    let f = Fixture::master(KINDS);
+    assert_eq!(missing(&f, "Logger.log(1)"), [error("Function", "Logger")]);
+    assert_eq!(missing(&f.with_types("declare var Logger: any"), "Logger.log(1)"), NONE);
+}
+
+#[test]
+fn only_assignments_declare_a_name() {
+    let f = Fixture::master(KINDS);
+    for text in ["response += 1", "for (response in xs) {}", "response = 1\nresponse()"] {
+        assert_eq!(missing(&f, text), NONE, "{text}");
+    }
+    for text in ["response++", "for (response of xs) {}", "[response] = xs", "function f() { response = 1 }\nresponse()"] {
+        assert_eq!(missing(&f, text), [error("Function", "response")], "{text}");
+    }
+}
+
+#[test]
+fn a_source_of_one_library_may_miss_another() {
+    let mut f = Fixture::master(KINDS);
+    let other = vec![super::file("/other/a.js", "function other() {}")];
+    f.libraries.push(std::rc::Rc::new(crate::model::Library::new("OTHER", other)));
+    let own = super::file("/other/a.js", "function other() { response(other()) }");
+    let found: Vec<String> = imports::missing(f.world(&own)).into_iter().map(|m| m.name).collect();
+    assert_eq!(found, ["response"]);
+}
+
+#[test]
+fn declarations_of_a_library_may_have_more_than_its_name() {
+    let dts = "declare global {\n  const MASTER: typeof globalThis\n}\nexport function fromDts(a: string): void";
+    let library = crate::model::Library::new("MASTER", vec![super::file("/lib/index.d.ts", dts)]);
+    assert_eq!(library.symbols.keys().collect::<Vec<_>>(), ["fromDts"]);
+}
+
+#[test]
+fn unused_names_in_patterns_and_other_declarations() {
+    let f = Fixture::master(KINDS);
+    let text = "const { paste: { nested }, flip: [el] } = MASTER\nlet { response } = MASTER";
+    assert_eq!(messages(&f, text), ["Unused constant nested", "Unused constant el", "Unused variable response"]);
+}
+
+#[test]
+fn optimizing_like_the_original() {
+    let f = Fixture::master(KINDS);
+    let cases = [
+        // JSDoc uses classes, but not constants
+        (
+            "const { Storage, PasteNormal, flip } = MASTER\n/** @param {Storage|PasteNormal} s */\nfunction f(s) {}",
+            "const { Storage } = MASTER\n/** @param {Storage|PasteNormal} s */\nfunction f(s) {}",
+        ),
+        ("const { response } = MASTER\nresponse = 1", "const { response } = MASTER\nresponse = 1"),
+        ("const {response,flip}=MASTER\nresponse(flip)", "const { flip, response } = MASTER\nresponse(flip)"),
+        (
+            "const { [key]: x, response: { b }, flip: [c], paste = 1 } = MASTER\npaste(x)",
+            "const { [key]: x, paste = 1 } = MASTER\npaste(x)",
+        ),
+        (
+            "const {\n  response,\n  flip } = MASTER\nresponse(flip)",
+            "const {\n  flip,\n  response\n} = MASTER\nresponse(flip)",
+        ),
+        (
+            "const { response,\n  flip,\n} = MASTER;\nresponse(flip)",
+            "const {\nflip,\nresponse,\n} = MASTER;\nresponse(flip)",
+        ),
+        (
+            "const { response } = MASTER\nvar { flip } = MASTER\nconst { paste } = MASTER\npaste(flip(response))",
+            "const { paste, response } = MASTER\nvar { flip } = MASTER\npaste(flip(response))",
+        ),
+        ("const { response } = MASTER\n\n\nconst { flip } = MASTER\n\nconst a = 1", "\n\nconst a = 1"),
+        ("const { response } = MASTER // why\nconst a = 1", " // why\nconst a = 1"),
+        ("const { response: b, flip: a } = MASTER\na(b)", "const { flip: a, response: b } = MASTER\na(b)"),
+    ];
+    for (before, after) in cases {
+        assert_eq!(optimized(&f, before).0, after);
+    }
 }

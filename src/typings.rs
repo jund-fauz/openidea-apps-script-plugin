@@ -28,8 +28,10 @@ pub enum BaseTypes {
     File(String),
     /// The copy that comes with the plugin, next to the generated files.
     Bundled,
-    /// The environment is off.
+    /// The project uses libraries without them.
     None,
+    /// The environment is off: what the IDE assumes for a project without a configuration.
+    Off,
 }
 
 pub fn base_name(key: &str) -> String {
@@ -41,6 +43,16 @@ pub fn jsconfig(base_path: &str, exclude: &[String]) -> String {
     let exclude: Vec<&str> = std::iter::once("node_modules").chain(exclude.iter().map(String::as_str)).collect();
     let config = json!({ "extends": base_path, "include": ["**/*.js"], "exclude": exclude });
     serde_json::to_string_pretty(&config).unwrap_or_default() + "\n"
+}
+
+/// Whether a `jsconfig.json` is one the plugin wrote (maybe on another computer), unchanged.
+pub fn is_own_jsconfig(text: &str) -> bool {
+    let Ok(serde_json::Value::Object(config)) = serde_json::from_str(text) else { return false };
+    let base = config.get("extends").and_then(|e| e.as_str()).and_then(|e| e.rsplit('/').next());
+    let key = base.and_then(|b| b.strip_suffix(".base.json")).and_then(|b| b.strip_prefix('p'));
+    key.is_some_and(|k| k.len() == 16 && k.chars().all(|c| c.is_ascii_hexdigit()))
+        && config.keys().all(|k| matches!(k.as_str(), "extends" | "include" | "exclude"))
+        && config.get("include") == Some(&json!(["**/*.js"]))
 }
 
 /// The files a project's `jsconfig.json` extends. `world.file` can be any file.
@@ -61,11 +73,22 @@ pub fn generate(world: World<'_>, key: &str, types: &BaseTypes) -> Files {
     match types {
         BaseTypes::File(path) => names.push(path),
         BaseTypes::Bundled => names.push(BUNDLED_NAME),
-        BaseTypes::Project | BaseTypes::None => {}
+        BaseTypes::Project | BaseTypes::None | BaseTypes::Off => {}
     }
     let packages: &[&str] = if *types == BaseTypes::Project { &["google-apps-script"] } else { &[] };
-    let base = json!({
-        "compilerOptions": {
+    let options = if *types == BaseTypes::Off {
+        json!({
+            "allowJs": true,
+            "checkJs": false,
+            "noEmit": true,
+            "target": "ES2022",
+            "moduleDetection": "force",
+            "module": "ESNext",
+            "moduleResolution": "bundler",
+            "jsx": "preserve"
+        })
+    } else {
+        json!({
             "allowJs": true,
             "checkJs": false,
             "noEmit": true,
@@ -77,9 +100,9 @@ pub fn generate(world: World<'_>, key: &str, types: &BaseTypes) -> Files {
             "module": "ESNext",
             "moduleResolution": "bundler",
             "strict": false
-        },
-        "files": names,
-    });
+        })
+    };
+    let base = json!({ "compilerOptions": options, "files": names });
     files.insert(base_name(key), serde_json::to_string_pretty(&base).unwrap_or_default() + "\n");
     files
 }

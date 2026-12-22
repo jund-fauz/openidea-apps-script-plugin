@@ -12,5 +12,6 @@ mod parse;
 mod plugin;
 mod types;
 mod typings;
+mod versions;
 #[cfg(test)]
 mod tests;

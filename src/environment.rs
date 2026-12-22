@@ -1,6 +1,7 @@
 //! What is configured: the libraries, and which of them each project uses. Kept in the plugin's
 //! storage. The library sources are read from the project they are in, and copied to the
-//! plugin's folder, so that they still work while that project is closed.
+//! plugin's folder, so that they still work while that project is closed. A folder the user
+//! allowed the plugin to read (`fs.read`) needs no open project.
 
 use std::rc::Rc;
 
@@ -17,7 +18,11 @@ const DECLARATIONS: &str = ".d.ts";
 const MAX_FILES: u32 = 5000;
 /// Larger files are bundles, not sources.
 const MAX_SIZE: usize = 2 << 20;
-pub const BASE: &str = "google-apps-script";
+pub const BASE: &str = "@types/google-apps-script";
+
+/// Path and text of files.
+pub type Sources = Vec<(String, String)>;
+
 const BASE_INDEX: &str = "node_modules/@types/google-apps-script/index.d.ts";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +32,9 @@ pub struct LibraryConfig {
     /// Files and folders, absolute, with `/`.
     pub paths: Vec<String>,
     pub auto_enable: bool,
+    pub doc_urls: Vec<String>,
+    /// Before 0.3.0 there was one.
+    #[serde(skip_serializing)]
     pub doc_url: String,
 }
 
@@ -34,10 +42,25 @@ pub struct LibraryConfig {
 #[serde(default)]
 pub struct ProjectConfig {
     pub enabled: bool,
+    /// The Apps Script types themselves are switched off, while libraries are on.
+    pub without_base: bool,
     /// Names of the active libraries.
     pub active: Vec<String>,
     /// The project's `jsconfig.json` extends the generated one, which has to stay up to date.
     pub typed: bool,
+}
+
+impl ProjectConfig {
+    /// The environment is on while anything of it is.
+    pub fn switch(&mut self, base: bool, active: Vec<String>) {
+        self.enabled = base || !active.is_empty();
+        self.without_base = self.enabled && !base;
+        self.active = active;
+    }
+
+    pub fn has_base(&self) -> bool {
+        self.enabled && !self.without_base
+    }
 }
 
 pub fn slashes(path: &str) -> String {
@@ -58,7 +81,14 @@ fn save(key: &str, value: &impl Serialize) -> Result<(), Error> {
 }
 
 pub fn libraries() -> Vec<LibraryConfig> {
-    load(LIBRARIES)
+    let mut all: Vec<LibraryConfig> = load(LIBRARIES);
+    for library in &mut all {
+        let url = std::mem::take(&mut library.doc_url);
+        if !url.is_empty() && library.doc_urls.is_empty() {
+            library.doc_urls.push(url);
+        }
+    }
+    all
 }
 
 pub fn save_libraries(libraries: &[LibraryConfig]) -> Result<(), Error> {
@@ -80,7 +110,11 @@ pub fn replace_in_projects(old: &str, new: Option<&str>) -> Result<(), Error> {
         let Some(at) = config.active.iter().position(|n| n == old) else { continue };
         match new {
             Some(new) => new.clone_into(&mut config.active[at]),
-            None => drop(config.active.remove(at)),
+            None => {
+                let (base, mut active) = (config.has_base(), std::mem::take(&mut config.active));
+                active.remove(at);
+                config.switch(base, active);
+            }
         }
         save(&key, &config)?;
     }
@@ -133,59 +167,97 @@ pub fn read_script(project: &Project, path: &str) -> Option<File> {
 
 #[derive(Default, Serialize, Deserialize)]
 struct Snapshot {
-    /// Path and text.
-    files: Vec<(String, String)>,
+    files: Sources,
 }
 
 fn snapshot_path(name: &str) -> Result<String, Error> {
     Ok(format!("{}/library.{name}.json", slashes(&host::fs::plugin_dir()?)))
 }
 
-/// The sources as they are now. The error names the path no open project has.
-fn read_sources(config: &LibraryConfig) -> Result<Vec<(String, String)>, String> {
-    let mut files: Vec<(String, String)> = Vec::new();
-    for path in &config.paths {
-        let project = host::project_of(path).ok_or_else(|| path.clone())?;
-        let root = project.root().map(|r| slashes(&r)).map_err(|_| path.clone())?;
-        let folder = path.strip_prefix(&root).unwrap_or_default().trim_start_matches('/');
-        let found = if is_script(path) || path.ends_with(DECLARATIONS) {
-            vec![path.clone()]
-        } else {
-            scripts(&project, &root, folder, true)
-        };
-        if found.is_empty() && project.exists(path).is_ok_and(|e| !e) {
-            return Err(path.clone());
-        }
-        for file in found {
-            let text = project.read_file(&file).ok().filter(|t| t.len() <= MAX_SIZE);
-            let file = slashes(&file);
-            if let Some(text) = text
-                && files.iter().all(|(p, _)| *p != file)
+fn is_source(path: &str) -> bool {
+    is_script(path) || path.ends_with(DECLARATIONS)
+}
+
+/// The scripts and declarations in a folder outside the projects, without dependencies and tools.
+pub fn read_folder(folder: &str) -> Result<Sources, Error> {
+    let directory = host::fs::stat(&host::fs::plugin_dir()?)?.kind;
+    let mut folders = vec![folder.to_owned()];
+    let mut out = Sources::new();
+    while let Some(folder) = folders.pop() {
+        for entry in host::fs::read_dir(&folder)? {
+            let path = format!("{folder}/{}", entry.name);
+            if entry.kind == directory {
+                if entry.name != "node_modules" && !entry.name.starts_with('.') {
+                    folders.push(path);
+                }
+            } else if is_source(&path)
+                && let Some(text) = host::fs::read_file(&path).ok().filter(|t| t.len() <= MAX_SIZE)
             {
-                files.push((file, text));
+                out.push((path, text));
+                if out.len() >= MAX_FILES as usize {
+                    return Ok(out);
+                }
             }
         }
     }
-    Ok(files)
+    out.sort();
+    Ok(out)
 }
 
-/// The library from its sources, or else from the copy of them, and the path that can't be read.
-pub fn read_library(config: &LibraryConfig) -> (Library, Option<String>) {
-    let copy = snapshot_path(&config.name);
-    let (sources, unreadable) = match read_sources(config) {
-        Ok(files) => {
-            let snapshot = Snapshot { files };
-            if let (Ok(path), Ok(text)) = (&copy, serde_json::to_string(&snapshot)) {
-                write_changed(path, &text);
-            }
-            (snapshot, None)
+fn read_path(path: &str) -> Result<Sources, Error> {
+    let Some(project) = host::project_of(path) else {
+        if is_source(path) {
+            return Ok(vec![(path.to_owned(), host::fs::read_file(path)?)]);
         }
-        Err(path) => {
+        return read_folder(path);
+    };
+    let root = slashes(&project.root()?);
+    let folder = path.strip_prefix(&root).unwrap_or_default().trim_start_matches('/');
+    let found = if is_source(path) { vec![path.to_owned()] } else { scripts(&project, &root, folder, true) };
+    if found.is_empty() && !project.exists(path)? {
+        return Err(Error::NotFound(path.to_owned()));
+    }
+    let read = |file: String| Some((slashes(&file), project.read_file(&file).ok().filter(|t| t.len() <= MAX_SIZE)?));
+    Ok(found.into_iter().filter_map(read).collect())
+}
+
+/// The library's own files as they are now, or else the copy of them, and the path that can't be
+/// read.
+fn own_sources(config: &LibraryConfig) -> (Sources, Option<String>) {
+    let copy = snapshot_path(&config.name);
+    let mut files = Sources::new();
+    for path in &config.paths {
+        let Ok(found) = read_path(path) else {
             let text = copy.and_then(|p| host::fs::read_file(&p)).unwrap_or_default();
-            (serde_json::from_str(&text).unwrap_or_default(), Some(path))
+            return (serde_json::from_str::<Snapshot>(&text).unwrap_or_default().files, Some(path.clone()));
+        };
+        for file in found {
+            if files.iter().all(|(p, _)| *p != file.0) {
+                files.push(file);
+            }
+        }
+    }
+    let snapshot = Snapshot { files };
+    if let (Ok(path), Ok(text)) = (&copy, serde_json::to_string(&snapshot)) {
+        write_changed(path, &text);
+    }
+    (snapshot.files, None)
+}
+
+/// The library with its own files, and the path that can't be read. With the files of a `version`
+/// it has those, and its own `.d.ts` files: Apps Script doesn't store them.
+pub fn read_library(config: &LibraryConfig, version: Option<Sources>) -> (Library, Option<String>) {
+    let (own, unreadable) = own_sources(config);
+    let sources = match version {
+        None => own,
+        Some(mut files) => {
+            let parent = |path: &str| path.rsplit_once('/').map(|(p, _)| p.to_owned()).unwrap_or_default();
+            let is_direct = |path: &str| config.paths.iter().any(|p| *p == path || *p == parent(path));
+            files.extend(own.into_iter().filter(|(p, _)| p.ends_with(DECLARATIONS) && is_direct(p)));
+            files
         }
     };
-    let files = sources.files.iter().filter_map(|(path, text)| File::parse(path, text)).map(Rc::new).collect();
+    let files = sources.iter().filter_map(|(path, text)| File::parse(path, text)).map(Rc::new).collect();
     (Library::new(&config.name, files), unreadable)
 }
 

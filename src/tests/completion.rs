@@ -184,3 +184,46 @@ fn library_sources_get_nothing() {
     let context = Context { path: &own.path, project: &f.project, libraries: &f.libraries, types: &[], typed: false };
     assert!(complete(&context, "resp", 4).items.is_empty());
 }
+
+// What follows was read off the original plugin, run on the same code.
+
+#[test]
+fn signatures_name_what_a_pattern_binds() {
+    let f = Fixture::master(
+        "function options({ a, b: { c }, d = 1 }, [e], ...rest) {}\nfunction empty({}) {}\nconst regex = /abc/, big = 10n, minus = -1",
+    );
+    let (_, list) = run(&f, "x|", false);
+    let detail = |name: &str| list.items.iter().find(|i| i.label == name).unwrap().detail.clone().unwrap();
+    assert_eq!(detail("options"), "(a, c, d, e, rest)  (auto-import from MASTER)");
+    assert_eq!(detail("empty"), "()  (auto-import from MASTER)");
+    assert_eq!(detail("regex"), " = /abc/  (auto-import from MASTER)");
+    assert_eq!(detail("big"), " = 10n  (auto-import from MASTER)");
+    assert_eq!(detail("minus"), "  (auto-import from MASTER)");
+}
+
+#[test]
+fn defaults_in_patterns_get_no_import() {
+    let f = Fixture::master(LIBRARY);
+    assert!(!offers(&f, "const { a = resp|, b } = { a: 1 }", "response"));
+    assert!(!offers(&f, "function f({ a = resp| }) {}", "response"));
+}
+
+#[test]
+fn enum_values_wherever_the_type_is_declared() {
+    let f = Fixture::master("/** @param {(On|Off)[]} o */\nfunction list(o) {}");
+    for text in [
+        "/** @type {On|Off} */\nlet v = 'On'\nv = 'O|'",
+        "/** @param {On|Off} v */\nfunction f(v = 'O|') {}",
+        "class Own {\n  /** @type {On|Off} */\n  mode = 'O|'\n}",
+        "/** @param {On|Off} v */\nfunction f(...v) { return v.flat() }\nf('O|')",
+    ] {
+        assert_eq!(labels(&f, text), ["On", "Off"], "{text}");
+    }
+    assert!(labels(&f, "MASTER.list('O|')").is_empty());
+}
+
+#[test]
+fn values_of_options_are_offered_with_their_import() {
+    let f = Fixture::master(LIBRARY);
+    assert!(offers(&f, "const obj = { handler: resp| }", "response"));
+}

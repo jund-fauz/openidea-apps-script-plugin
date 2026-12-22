@@ -201,3 +201,80 @@ fn methods_are_named_by_their_key() {
         ],
     );
 }
+
+// What follows was read off the original plugin, run on the same code.
+
+#[test]
+fn values_as_written() {
+    check(
+        "const cfg = { title: 'CFG' }
+const sheets = ['A', 'B']
+function a() { MASTER.createRequest(cfg.title, sheets[0]) }
+function b() { MASTER.createRequest('b', 0x10) }
+function c() { MASTER.createRequest('c', [1.50, 2]) }
+function d() { MASTER.createRequest(`d ${0x10}`) }",
+        &[
+            "function b() { MASTER.createRequest('b', 0x10) } -> Spreadsheet: b",
+            "function b() { MASTER.createRequest('b', 0x10) } -> Sheet: 0x10",
+            "function c() { MASTER.createRequest('c', [1.50, 2]) } -> Spreadsheet: c",
+            "function c() { MASTER.createRequest('c', [1.50, 2]) } -> Sheet: 1.50, 2",
+            "function d() { MASTER.createRequest(`d ${0x10}`) } -> Spreadsheet: d 0x10",
+        ],
+    );
+}
+
+#[test]
+fn assigned_functions_have_a_name() {
+    check(
+        "foo.bar = function () { createRequest('A') }\nbaz = () => createRequest('B')",
+        &[
+            "foo.bar = function () { createRequest('A') } -> Spreadsheet: A",
+            "baz = () => createRequest('B') -> Spreadsheet: B",
+        ],
+    );
+}
+
+#[test]
+fn parameters_of_methods_use_the_callers() {
+    check(
+        "class K {
+  run(title) { createRequest(title) }
+  static make(title) { createRequest(title) }
+  arrow = title => createRequest(title)
+  go() { this.run('via this'); this.arrow('via arrow') }
+}
+K.make('static')
+new K().run('instance')
+const job = {
+  go(title) { createRequest(title) },
+  all() { this.go('obj this') }
+}
+job.go('obj')",
+        &[
+            "run(title) { createRequest(title) } -> Spreadsheet: via this, instance",
+            "static make(title) { createRequest(title) } -> Spreadsheet: static",
+            "arrow = title => createRequest(title) -> Spreadsheet: via arrow",
+            "go(title) { createRequest(title) }, -> Spreadsheet: obj this, obj",
+        ],
+    );
+}
+
+#[test]
+fn values_are_in_source_order() {
+    check(
+        "function apply(title) { createRequest(title); return title }
+apply(apply('inner') + 'outer')
+apply(apply('in2'))
+function multi() {
+  let t = 'one'
+  t = 'two'
+  t += 'no'
+  createRequest(t)
+  t = 'three'
+}",
+        &[
+            "function apply(title) { createRequest(title); return title } -> Spreadsheet: {apply('inner')}outer, inner, in2",
+            "function multi() { -> Spreadsheet: one, two, three",
+        ],
+    );
+}

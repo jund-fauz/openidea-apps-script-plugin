@@ -1,0 +1,269 @@
+//! The library versions `appsscript.json` names. A version is downloaded once with clasp to the
+//! plugin's folder, and shared by all projects: a version in Apps Script never changes.
+
+use openidea_plugin::host::Command;
+use openidea_plugin::{Error, Project, host};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::environment::{self as env, Sources, slashes};
+
+pub const MANIFEST: &str = "appsscript.json";
+pub const CLASP_FILE: &str = ".clasp.json";
+const MIN_CLASP: u32 = 3;
+
+/// A library listed in `appsscript.json`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Dependency {
+    pub name: String,
+    pub script_id: String,
+    /// `None` when the project runs the library's latest code (HEAD).
+    pub version: Option<u32>,
+}
+
+/// A version of a library that exists in Apps Script.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Version {
+    pub number: u32,
+    pub description: String,
+}
+
+/// Why clasp could not do something.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Problem {
+    NotAllowed,
+    Missing,
+    Outdated,
+    NotLoggedIn,
+    ApiDisabled,
+    Failed(String),
+}
+
+impl Problem {
+    pub fn text(&self) -> &str {
+        match self {
+            Self::NotAllowed => "the plugin is not allowed to run clasp",
+            Self::Missing => "clasp is not installed",
+            Self::Outdated => "clasp is older than version 3",
+            Self::NotLoggedIn => "clasp is not logged in",
+            Self::ApiDisabled => "the Apps Script API is turned off for your account",
+            Self::Failed(message) => message,
+        }
+    }
+
+    /// Whether the steps of the setup guide solve it.
+    pub fn needs_setup(&self) -> bool {
+        !matches!(self, Self::Failed(_))
+    }
+}
+
+// The manifest
+
+fn string(value: &Value, key: &str) -> Option<String> {
+    let text = match value.get(key)? {
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
+        Value::Bool(b) => b.to_string(),
+        _ => return None,
+    };
+    (!text.trim().is_empty()).then_some(text)
+}
+
+/// Also keeps a script id out of paths and command lines unless it looks like one.
+fn is_script_id(id: &str) -> bool {
+    !id.starts_with('-') && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+pub fn parse(text: &str) -> Vec<Dependency> {
+    let Ok(manifest) = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')) else { return Vec::new() };
+    let libraries = manifest.pointer("/dependencies/libraries").and_then(Value::as_array);
+    let mut out: Vec<Dependency> = Vec::new();
+    for library in libraries.into_iter().flatten() {
+        let Some(name) = string(library, "userSymbol") else { continue };
+        let Some(script_id) = string(library, "libraryId").filter(|id| is_script_id(id)) else { continue };
+        let is_head = string(library, "developmentMode").is_some_and(|m| m.eq_ignore_ascii_case("true"));
+        let version = string(library, "version").and_then(|v| v.parse().ok()).filter(|v| *v > 0 && !is_head);
+        if out.iter().all(|d| d.name != name) {
+            out.push(Dependency { name, script_id, version });
+        }
+    }
+    out
+}
+
+/// The path and text of the project's manifest: in the `rootDir` of `.clasp.json`, the project
+/// folder, or its `src`.
+pub fn read_manifest(project: &Project) -> Option<(String, String)> {
+    let clasp = project.read_file(CLASP_FILE).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok());
+    let folder = clasp.and_then(|c| string(&c, "rootDir").or_else(|| string(&c, "srcDir")));
+    let folder = folder.map(|f| slashes(f.trim_start_matches("./")));
+    let folders = folder.into_iter().chain(["".into(), "src".into()]);
+    folders.into_iter().find_map(|folder| {
+        let path = if folder.is_empty() || folder == "." { MANIFEST.into() } else { format!("{folder}/{MANIFEST}") };
+        project.read_file(&path).ok().map(|text| (path, text))
+    })
+}
+
+/// Where the value of a property is in the text of an object without nested ones.
+fn value_range(entry: &str, key: &str) -> Option<(usize, usize)> {
+    let quoted = format!("\"{key}\"");
+    let mut from = 0;
+    while let Some(found) = entry[from..].find(&quoted) {
+        let after = from + found + quoted.len();
+        let rest = entry[after..].trim_start();
+        if let Some(value) = rest.strip_prefix(':') {
+            let value = value.trim_start();
+            let start = entry.len() - value.len();
+            let len = match value.strip_prefix('"') {
+                Some(text) => text.find('"')? + 2,
+                None => value.find(|c: char| c.is_whitespace() || c == ',' || c == '}')?,
+            };
+            return Some((start, start + len));
+        }
+        from = after;
+    }
+    None
+}
+
+fn with_property(entry: &str, key: &str, value: &str) -> String {
+    if let Some((start, end)) = value_range(entry, key) {
+        return format!("{}{value}{}", &entry[..start], &entry[end..]);
+    }
+    // in front of the first property, with the same whitespace
+    let inner = &entry[1..];
+    let indent = &inner[..inner.len() - inner.trim_start().len()];
+    format!("{{{indent}\"{key}\": {value},{inner}")
+}
+
+/// The manifest with a library on another version, or on HEAD. The rest keeps its formatting.
+/// `None` when the library's entry can't be changed.
+pub fn with_version(text: &str, name: &str, version: Option<u32>) -> Option<String> {
+    let symbol = serde_json::to_string(name).ok()?;
+    let mut open = None;
+    let mut found = None;
+    for (at, c) in text.char_indices() {
+        match c {
+            '{' => open = Some(at),
+            '}' => {
+                let Some(start) = open.take() else { continue };
+                let entry = &text[start..=at];
+                if value_range(entry, "userSymbol").is_some_and(|(s, e)| entry[s..e] == symbol) {
+                    found = Some((start, at + 1));
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let (start, end) = found?;
+    let entry = with_property(&text[start..end], "version", &format!("\"{}\"", version.unwrap_or(0)));
+    let entry = with_property(&entry, "developmentMode", if version.is_none() { "true" } else { "false" });
+    let result = format!("{}{entry}{}", &text[..start], &text[end..]);
+    parse(&result).iter().any(|d| d.name == name && d.version == version).then_some(result)
+}
+
+// clasp
+
+/// What a failed run of clasp with this output means.
+pub fn failure(output: &str) -> Problem {
+    let message = output.trim();
+    let lower = message.to_lowercase();
+    let has = |texts: &[&str]| texts.iter().any(|t| lower.contains(t));
+    if has(&["no credentials", "invalid_grant", "invalid_rapt", "not logged in", "could not read api credentials"]) {
+        Problem::NotLoggedIn
+    } else if has(&["has not enabled the apps script api"]) {
+        Problem::ApiDisabled
+    } else if has(&["unknown command", "unknown option"]) {
+        Problem::Outdated
+    } else {
+        let last: String = message.lines().last().unwrap_or_default().chars().take(300).collect();
+        Problem::Failed(if last.trim().is_empty() { "clasp failed".into() } else { last })
+    }
+}
+
+fn run(project: &Project, args: &[&str]) -> Result<String, Problem> {
+    match host::run_command(&Command::new("clasp").args(args), Some(project), None) {
+        Ok(out) if out.status == Some(0) => Ok(out.stdout),
+        Ok(out) => Err(failure(if out.stderr.trim().is_empty() { &out.stdout } else { &out.stderr })),
+        Err(Error::Denied(_)) => Err(Problem::NotAllowed),
+        Err(Error::NotFound(_)) => Err(Problem::Missing),
+        // allowed while it wasn't installed
+        Err(e) if e.to_string().contains("was not found on PATH") => Err(Problem::Missing),
+        Err(e) if e.to_string().contains("timed out") => Err(Problem::Failed("clasp did not answer in time".into())),
+        Err(e) => Err(Problem::Failed(e.to_string())),
+    }
+}
+
+/// Whether clasp is there, recent enough, and logged in.
+pub fn check_setup(project: &Project) -> Result<(), Problem> {
+    let version = run(project, &["--version"])?;
+    let major = version.trim().split('.').next().and_then(|v| v.parse::<u32>().ok());
+    if major.is_some_and(|m| m < MIN_CLASP) {
+        return Err(Problem::Outdated);
+    }
+    let user = run(project, &["show-authorized-user", "--json"])?;
+    let user: Value = serde_json::from_str(&user).unwrap_or_default();
+    if user["loggedIn"] == json!(false) { Err(Problem::NotLoggedIn) } else { Ok(()) }
+}
+
+/// The versions in clasp's answer, newest first.
+pub fn parse_versions(text: &str) -> Result<Vec<Version>, Problem> {
+    let unexpected = || Problem::Failed("clasp returned an unexpected list of versions".into());
+    let list: Vec<Value> = serde_json::from_str(text).map_err(|_| unexpected())?;
+    let version = |v: &Value| {
+        let number = u32::try_from(v["versionNumber"].as_u64()?).ok()?;
+        Some(Version { number, description: v["description"].as_str().unwrap_or_default().to_owned() })
+    };
+    let mut out = list.iter().map(version).collect::<Option<Vec<_>>>().ok_or_else(unexpected)?;
+    out.sort_by_key(|v| std::cmp::Reverse(v.number));
+    Ok(out)
+}
+
+pub fn list(project: &Project, script_id: &str) -> Result<Vec<Version>, Problem> {
+    parse_versions(&run(project, &["list-versions", script_id, "--json"])?)
+}
+
+// Downloaded versions
+
+#[derive(Default, Serialize, Deserialize)]
+struct Snapshot {
+    files: Sources,
+}
+
+/// Written when a download is complete, so one that was cut off is never used.
+fn snapshot_path(script_id: &str, version: u32) -> Option<String> {
+    Some(format!("{}/version.{script_id}.{version}.json", slashes(&host::fs::plugin_dir().ok()?)))
+}
+
+pub fn is_downloaded(script_id: &str, version: u32) -> bool {
+    snapshot_path(script_id, version).is_some_and(|p| host::fs::stat(&p).is_ok())
+}
+
+/// The scripts of a downloaded version.
+pub fn read(script_id: &str, version: u32) -> Option<Sources> {
+    let text = host::fs::read_file(&snapshot_path(script_id, version)?).ok()?;
+    serde_json::from_str::<Snapshot>(&text).ok().map(|s| s.files)
+}
+
+/// Downloads a version unless it already is.
+pub fn download(project: &Project, script_id: &str, version: u32) -> Result<(), Problem> {
+    if is_downloaded(script_id, version) {
+        return Ok(());
+    }
+    let failed = |e: Error| Problem::Failed(format!("cannot save the library: {e}"));
+    let folder = slashes(&host::fs::plugin_dir().map_err(failed)?);
+    // Processes run in the project, so clasp is told where to write by a project file of its own.
+    // It makes the folders, which a plugin can't.
+    let target = format!("versions/{script_id}/{version}");
+    let config = format!("{folder}/clasp.{script_id}.{version}.json");
+    let text = json!({ "scriptId": script_id, "rootDir": target }).to_string();
+    host::fs::write_file(&config, &text).map_err(failed)?;
+    run(project, &["-P", &config, "pull", "--versionNumber", &version.to_string(), "--json"])?;
+    let mut files = env::read_folder(&format!("{folder}/{target}")).map_err(failed)?;
+    files.retain(|(path, _)| env::is_script(path));
+    if files.is_empty() {
+        return Err(Problem::Failed("clasp downloaded no scripts".into()));
+    }
+    let text = serde_json::to_string(&Snapshot { files }).map_err(|e| Problem::Failed(e.to_string()))?;
+    let path = snapshot_path(script_id, version).ok_or_else(|| Problem::Failed("no plugin folder".into()))?;
+    host::fs::write_file(&path, &text).map_err(failed)
+}

@@ -135,15 +135,12 @@ impl File {
         self.scopes.get(&self.tree.root)?.get(name).copied()
     }
 
-    /// The names a namespace declares.
-    pub fn declared_in(&self, scope: Id) -> impl Iterator<Item = (&str, Id)> {
-        self.scopes.get(&scope).into_iter().flatten().map(|(n, id)| (n.as_str(), *id))
-    }
-
-    /// True for the left side of an assignment, or the operand of `++`.
+    /// True for a name that is assigned: by `=`, also in a pattern, by `++`, or by a loop.
     pub fn is_target(&self, ident: Id) -> bool {
         match self.tree.parent(ident).map(|p| self.tree.kind(p)) {
-            Some(Kind::Assign { target, .. }) => *target == ident,
+            Some(Kind::Assign { target, .. } | Kind::WithDefault { target, .. }) => *target == ident,
+            Some(Kind::ArrayPattern(_)) => true,
+            Some(Kind::For(parts)) => parts.first() == Some(&ident),
             Some(Kind::Unary { op, .. }) => matches!(*op, "++" | "--"),
             _ => false,
         }
@@ -192,7 +189,10 @@ impl File {
                             _ => *value,
                         };
                         let binding = matches!(t.kind(value), Kind::Binding(_)).then_some(value);
-                        Some(ImportedName { node, name: t.key_name(*key)?, binding })
+                        // a computed key names nothing, but the property has to survive an edit
+                        let source = t.src(node);
+                        let name = if source.starts_with('[') { source.to_owned() } else { t.key_name(*key)? };
+                        Some(ImportedName { node, name, binding })
                     })
                     .collect();
                 out.push(Import {
@@ -268,18 +268,15 @@ impl Library {
     pub fn new(name: &str, files: Vec<Rc<File>>) -> Library {
         let mut symbols: BTreeMap<String, Symbol> = BTreeMap::new();
         for (index, file) in files.iter().enumerate() {
-            let t = &file.tree;
-            let namespaces =
-                t.top_level().iter().filter(|s| matches!(t.kind(**s), Kind::Namespace { name: n, .. } if n == name));
-            let members = namespaces.flat_map(|n| file.declared_in(*n));
-            // what a `.d.ts` declares globally is `const LIBRARY: typeof globalThis`, not a member
-            let globals = file.globals().filter(|_| !file.path.ends_with(".d.ts") || !in_global(file));
-            for (symbol, binding) in globals.chain(members) {
-                let Some(kind) = symbol_kind(t, binding).filter(|_| symbol != name) else { continue };
-                let symbol_here = Symbol { kind, file: index, binding };
+            let mut bindings = Vec::new();
+            declared_by(&file.tree, file.tree.top_level(), name, &mut bindings);
+            for binding in bindings {
+                let symbol = file.tree.name(binding).unwrap_or_default();
+                let Some(kind) = symbol_kind(&file.tree, binding).filter(|_| symbol != name) else { continue };
+                // the first declaration counts, but anything is better than a plain variable
                 match symbols.get(symbol) {
-                    Some(known) if known.kind <= kind => {}
-                    _ => _ = symbols.insert(symbol.to_owned(), symbol_here),
+                    Some(known) if known.kind != SymbolKind::Constant || kind == SymbolKind::Constant => {}
+                    _ => _ = symbols.insert(symbol.to_owned(), Symbol { kind, file: index, binding }),
                 }
             }
         }
@@ -301,20 +298,21 @@ impl Library {
         let t = &self.files[symbol.file].tree;
         if let Some(function) = function_of(t, symbol.binding) {
             let Kind::Function { params, .. } = t.kind(function) else { return String::new() };
-            let names: Vec<String> = params
-                .iter()
-                .map(|p| match t.kind(*p) {
-                    Kind::Param { target, rest, .. } => {
-                        let name = t.name(*target).unwrap_or("{…}");
-                        if *rest { format!("...{name}") } else { name.to_owned() }
-                    }
-                    _ => String::new(),
-                })
-                .collect();
+            // the names a pattern binds stand for it
+            let mut names = Vec::new();
+            for p in params {
+                if let Kind::Param { target, .. } = t.kind(*p) {
+                    names.extend(bound_by(t, *target).into_iter().filter_map(|b| t.name(b)));
+                }
+            }
             return format!("({})", names.join(", "));
         }
         match declared_value(t, symbol.binding).map(|v| (v, t.kind(v))) {
             Some((v, Kind::Str(_) | Kind::Num(_) | Kind::Bool | Kind::Null | Kind::Template { .. })) => {
+                format!(" = {}", t.src(v).chars().take(MAX_VALUE).collect::<String>())
+            }
+            // a regular expression or a big integer, which the tree doesn't tell apart
+            Some((v, Kind::Error)) if t.src(v).starts_with(|c: char| c == '/' || c.is_ascii_digit()) => {
                 format!(" = {}", t.src(v).chars().take(MAX_VALUE).collect::<String>())
             }
             _ => String::new(),
@@ -322,8 +320,34 @@ impl Library {
     }
 }
 
-fn in_global(file: &File) -> bool {
-    file.tree.top_level().iter().any(|s| matches!(file.tree.kind(*s), Kind::Global(_)))
+/// The names statements declare, and those of the namespace of the library among them. What a
+/// `.d.ts` declares globally is `const LIBRARY: typeof globalThis`, not a member.
+fn declared_by(t: &Tree, statements: &[Id], library: &str, out: &mut Vec<Id>) {
+    for &statement in statements {
+        match t.kind(statement) {
+            Kind::Function { name, .. } | Kind::Class { name, .. } => out.extend(name),
+            Kind::Variable { declarators, .. } => {
+                for d in declarators {
+                    if let Kind::Declarator { target, .. } = t.kind(*d) {
+                        out.extend(bound_by(t, *target));
+                    }
+                }
+            }
+            Kind::Namespace { name, body } if name == library => declared_by(t, body, library, out),
+            _ => {}
+        }
+    }
+}
+
+/// The names a pattern, or a plain name, declares.
+pub fn bound_by(t: &Tree, pattern: Id) -> Vec<Id> {
+    let mut out = vec![pattern];
+    out.extend(t.descendants(pattern));
+    // not the parameters of functions in default values
+    let is_inner = |a: Id| t.is_function(a) || matches!(t.kind(a), Kind::Class { .. });
+    let own = |id: &Id| !t.ancestors(*id).take_while(|a| *a != pattern).any(is_inner);
+    out.retain(|id| matches!(t.kind(*id), Kind::Binding(_)) && (*id == pattern || own(id)));
+    out
 }
 
 fn symbol_kind(t: &Tree, binding: Id) -> Option<SymbolKind> {
@@ -336,7 +360,8 @@ fn symbol_kind(t: &Tree, binding: Id) -> Option<SymbolKind> {
             let class = init.is_some_and(|i| matches!(t.kind(t.strip_parens(i)), Kind::Class { .. }));
             Some(if class { SymbolKind::Class } else { SymbolKind::Constant })
         }
-        _ => None,
+        // `const { name } = …`
+        _ => Some(SymbolKind::Constant),
     }
 }
 
@@ -417,6 +442,16 @@ impl<'a> World<'a> {
         self.library_of(&self.file.path).is_some()
     }
 
+    /// The active libraries the file isn't a source of.
+    pub fn foreign_libraries(self) -> impl Iterator<Item = &'a Library> {
+        self.libraries.iter().map(|l| &**l).filter(move |l| !l.holds(&self.file.path))
+    }
+
+    /// An active library by its name, unless the file is one of its sources.
+    pub fn foreign_library(self, name: &str) -> Option<&'a Library> {
+        self.foreign_libraries().find(|l| l.name == name)
+    }
+
     fn library_of(self, path: &str) -> Option<&'a Library> {
         self.libraries.iter().map(|l| &**l).find(|l| l.holds(path))
     }
@@ -438,7 +473,11 @@ impl<'a> World<'a> {
     /// The declaration of a global seen from `from`.
     pub fn global(self, from: &'a File, name: &str) -> Option<Def<'a>> {
         if let Some(library) = self.library_of(&from.path) {
-            return library.definition(name);
+            let found = library.definition(name)?;
+            // the text being edited is newer than the library's copy of it
+            let is_current = found.file.path == self.file.path;
+            let current = is_current.then(|| self.file.global(name).map(|id| Def { file: self.file, id })).flatten();
+            return Some(current.unwrap_or(found));
         }
         std::iter::once(self.file)
             .chain(self.others())

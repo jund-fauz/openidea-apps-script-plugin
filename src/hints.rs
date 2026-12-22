@@ -1,7 +1,7 @@
 //! What functions open with `createRequest(spreadsheetIdOrTitle, sheet, { except })`, shown above
 //! them. Values only known at runtime stay in the text as `{expression}`.
 
-use crate::ast::{Id, Keyword, Kind, Tree, number_text};
+use crate::ast::{Id, Keyword, Kind, Tree};
 use crate::model::{Def, World, function_of};
 
 const ACTIVE: &str = "(active)";
@@ -37,13 +37,13 @@ impl SheetList {
 
 pub fn find(world: World<'_>) -> Vec<Hint> {
     let t = &world.file.tree;
-    let calls = t.ids().filter(|id| matches!(t.kind(*id), Kind::Call { is_new: false, .. })).collect();
+    let mut calls: Vec<Id> = t.ids().filter(|id| matches!(t.kind(*id), Kind::Call { .. })).collect();
+    // in source order, the outer one of nested calls first
+    calls.sort_by_key(|c| (t.node(*c).start, std::cmp::Reverse(t.node(*c).end)));
     let targets = Targets { world, calls };
     // by function: spreadsheets, sheets
     let mut found: Vec<(Id, Vec<String>, Vec<String>)> = Vec::new();
-    let mut calls = targets.calls.clone();
-    calls.sort_by_key(|c| t.node(*c).start);
-    for call in calls {
+    for &call in &targets.calls {
         let Kind::Call { args, .. } = t.kind(call) else { continue };
         if t.callee_name(call) != Some(CREATE_REQUEST) || args.iter().any(|a| matches!(t.kind(*a), Kind::Spread(_))) {
             continue;
@@ -103,6 +103,11 @@ fn name_node(t: &Tree, function: Id) -> Option<Id> {
     match t.kind(t.parent(function)?) {
         Kind::Declarator { target, .. } => matches!(t.kind(*target), Kind::Binding(_)).then_some(*target),
         Kind::Member { key, .. } | Kind::Prop { key, .. } => Some(*key),
+        Kind::Assign { target, .. } => match t.kind(*target) {
+            Kind::Ident(_) => Some(*target),
+            Kind::Dot { name, .. } => Some(*name),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -208,8 +213,8 @@ impl<'a> Targets<'a> {
                 }
                 // the name of a variable alone says nothing about the sheet
                 Kind::Ident(_) => None,
-                Kind::Dot { .. } | Kind::Index { .. } => Some(SheetList::items(vec![placeholder(source)])),
-                Kind::Num(n) => Some(SheetList::items(vec![number_text(*n)])),
+                Kind::Dot { .. } => Some(SheetList::items(vec![placeholder(source)])),
+                Kind::Num(_) => Some(SheetList::items(vec![source.tree().src(source.id).to_owned()])),
                 _ => self
                     .string_text(source, depth)
                     .map(|s| SheetList { items: s.split(", ").map(str::to_owned).collect(), is_string: true }),
@@ -300,7 +305,8 @@ impl<'a> Targets<'a> {
 
     fn assigned_values(&self, def: Def<'a>) -> Vec<Def<'a>> {
         let t = def.tree();
-        t.ids()
+        let mut values: Vec<Id> = t
+            .ids()
             .filter_map(|id| match t.kind(id) {
                 Kind::Assign { plain: true, target, value } if def.file.local(*target) == Some(def.id) => Some(*value),
                 _ => None,
@@ -311,8 +317,9 @@ impl<'a> Targets<'a> {
                     .into_iter()
                     .any(|d| matches!(t.kind(d), Kind::Ident(_)) && def.file.local(d) == Some(def.id))
             })
-            .map(|value| def.at(value))
-            .collect()
+            .collect();
+        values.sort_by_key(|v| t.node(*v).start);
+        values.into_iter().map(|value| def.at(value)).collect()
     }
 
     /// What the calls in the file pass for a parameter.
@@ -331,7 +338,10 @@ impl<'a> Targets<'a> {
                 continue;
             }
             let target = self.world.resolve(def.at(*callee)).filter(|d| self.is_current(*d));
-            if target.and_then(|d| function_of(t, d.id)) != Some(function) {
+            let target = target.and_then(|d| function_of(t, d.id)).or_else(|| {
+                self.world.called_value(def.at(call)).filter(|d| self.is_current(*d)).map(|d| d.id)
+            });
+            if target != Some(function) {
                 continue;
             }
             if args.iter().take(index + 1).any(|a| matches!(t.kind(*a), Kind::Spread(_))) {
@@ -381,7 +391,7 @@ impl<'a> Targets<'a> {
         let sources = self.sources(expression, depth + 1);
         let [source] = sources[..] else { return placeholder(expression) };
         match source.kind() {
-            Kind::Num(n) => number_text(*n),
+            Kind::Num(_) => source.tree().src(source.id).to_owned(),
             _ => self.string_text(source, depth + 1).unwrap_or_else(|| placeholder(expression)),
         }
     }

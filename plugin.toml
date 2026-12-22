@@ -1,17 +1,17 @@
 id = "internal-tools.apps-script"
 name = "Apps Script Environment"
-version = "0.2.0"
+version = "0.3.0"
 description = "Google Apps Script support per project: libraries with completion, automatic imports and checks, spreadsheet hints, and JSDoc string enums."
 authors = ["Internal Tools"]
 categories = ["tools"]
-change-notes = "0.2.0: the Apps Script types come with the plugin, so nothing has to be installed in a project; projects are read right after the start. 0.1.0: first version, ported from the JetBrains plugin Apps Script Environment."
+change-notes = "0.3.0: library versions follow appsscript.json, downloaded with clasp; enabling the environment connects the types by itself; libraries in an allowed folder need no open project; the Apps Script types can be switched on their own; completion, checks, Optimize Imports and hints follow the JetBrains plugin more closely, and library sources are checked too. 0.2.0: the Apps Script types come with the plugin, so nothing has to be installed in a project; projects are read right after the start. 0.1.0: first version, ported from the JetBrains plugin Apps Script Environment."
 engines.openidea = "^1.25"
 wasm = "dist/plugin.wasm"
 activation = ["on-startup-finished"]
 
 [capabilities]
 required = ["project.read", "editor.read", "storage", "events"]
-optional = ["editor.write", "project.write"]
+optional = ["editor.write", "project.write", "process:clasp", "clipboard", "fs.read:D:/PROGRAM/@App-Script"]
 
 [capabilities.reasons]
 "project.read" = "Reads the scripts of the project and of the libraries you attach."
@@ -19,7 +19,10 @@ optional = ["editor.write", "project.write"]
 "storage" = "Remembers the libraries, and which projects use them."
 "events" = "Notices opened and changed scripts."
 "editor.write" = "Runs Optimize Apps Script Imports."
-"project.write" = "Creates jsconfig.json when you ask for it. Nothing else is written to a project."
+"project.write" = "Creates jsconfig.json when the environment is enabled, and changes a library's version in appsscript.json when you choose one."
+"process:clasp" = "Lists the versions of a library, and downloads the one appsscript.json names."
+"clipboard" = "Copies the commands that install clasp and log in."
+"fs.read:D:/PROGRAM/@App-Script" = "Reads libraries there without opening them as a project."
 
 [contributes.settings]
 title = "Apps Script Environment"
@@ -58,7 +61,7 @@ category = "Apps Script"
 
 [[contributes.commands]]
 id = "configure"
-title = "Configure Apps Script Libraries..."
+title = "Configure Apps Script Environment..."
 category = "Apps Script"
 
 [[contributes.commands]]
@@ -71,7 +74,27 @@ id = "optimize-imports"
 title = "Optimize Apps Script Imports"
 category = "Apps Script"
 
+[[contributes.commands]]
+id = "change-version"
+title = "Change Library Version..."
+category = "Apps Script"
+
+[[contributes.commands]]
+id = "set-up-clasp"
+title = "Set Up clasp..."
+category = "Apps Script"
+
 # Run by the status bar menu, notifications and hints.
+[[contributes.commands]]
+id = "toggle-base"
+title = "Apps Script: Toggle Types"
+hidden = true
+
+[[contributes.commands]]
+id = "retry-versions"
+title = "Apps Script: Download Library Versions"
+hidden = true
+
 [[contributes.commands]]
 id = "toggle-library"
 title = "Apps Script: Toggle Library"
@@ -105,6 +128,15 @@ when = "plugin.internal-tools.apps-script.enabled"
 [[contributes.menus]]
 menu = "tools"
 command = "import-library"
+
+[[contributes.menus]]
+menu = "tools"
+command = "change-version"
+when = "plugin.internal-tools.apps-script.enabled"
+
+[[contributes.menus]]
+menu = "tools"
+command = "set-up-clasp"
 
 [[contributes.menus]]
 menu = "tools"

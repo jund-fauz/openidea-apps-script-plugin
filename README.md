@@ -6,13 +6,18 @@ Google Apps Script support, switched on per project. The counterpart of the JetB
 ## Use
 
 1. **Tools > Import Apps Script Library...**: give the library the name your scripts call it (`MASTER`) and choose the
-   folder or file with its sources. Plugins can only read files of open projects, so open that folder once; a copy is
-   kept for when it is closed.
-2. **Tools > Enable Apps Script Environment**, or click `GAS` in the status bar. Its menu also switches single
-   libraries.
-3. Optional: **Create jsconfig.json for Apps Script...**, so that the JavaScript language server knows Apps Script,
-   the libraries' types and the globals of other files. The Apps Script types come with the plugin; a copy in the
-   project's `node_modules`, or a folder set in Settings > Plugins, is used instead if there is one.
+   folder or file with its sources. Plugins can only read files of open projects and of folders you allow: accept the
+   optional permission for `D:/PROGRAM/@App-Script`, or open the library as a project once. A copy is kept for when it
+   can't be read.
+2. **Tools > Enable Apps Script Environment**, or click `GAS` in the status bar. This also creates `jsconfig.json`, so
+   that the JavaScript language server knows Apps Script, the libraries' types and the globals of other files. The menu
+   switches the Apps Script types and each library on their own.
+3. If `appsscript.json` names a version of a library, that version is downloaded with [clasp](https://github.com/google/clasp)
+   3 or newer and used in place of the library's own files. **Set Up clasp...** lists what is missing.
+   **Change Library Version...** picks another version, or HEAD, and writes it to `appsscript.json`.
+
+The Apps Script types come with the plugin; a copy in the project's `node_modules`, or a folder set in Settings >
+Plugins, is used instead if there is one.
 
 `.gs` files need to be mapped to JavaScript in Settings > File Types.
 
@@ -27,15 +32,17 @@ Google Apps Script support, switched on per project. The counterpart of the JetB
 - Rest parameters their function flattens (`items.flat()`) accept arrays; wrong items and unknown keys are reported, and
   keys completed.
 - The spreadsheet and sheets `createRequest(...)` opens, above the function.
-- Go to Definition in the library's sources.
+- Go to Definition in the library's sources. They are checked like the project's own files.
 
 Each check can be switched off in Settings > Plugins > Apps Script Environment.
 
 ## What it writes
 
-Nothing in your project, except `jsconfig.json` after you confirm it (optional permission `project.write`). clasp only
-uploads scripts, HTML and `appsscript.json`. An existing `jsconfig.json` or `tsconfig.json` is never changed. The file
-points to a folder on this computer: don't commit it. Generated files and library copies are in the plugin's own folder.
+With the optional permission `project.write`: `jsconfig.json` when the environment is enabled, and the version you choose
+in `appsscript.json`. clasp only uploads scripts, HTML and `appsscript.json`. A `jsconfig.json` or `tsconfig.json` of
+your own is never changed; the notification shows the line to add. The generated file points to a folder on this
+computer: don't commit it. Turning the environment off leaves the file, as plugins can't delete one, but empties what it
+points to. Generated files, library copies and downloaded versions are in the plugin's own folder.
 
 ## Development
 

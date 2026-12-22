@@ -1,6 +1,44 @@
 //! JSDoc tags and the types written in them, and in the interfaces of `.d.ts` files. What isn't
 //! understood (functions, tuples, conditional types, …) is [`TypeExpr::Unknown`].
 
+/// The members of an object type.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Props<T> {
+    members: Vec<(String, T)>,
+    /// Names of those that may be left out.
+    optional: Vec<String>,
+}
+
+impl<T> Props<T> {
+    pub fn new(members: Vec<(String, T)>) -> Props<T> {
+        Props { members, optional: Vec::new() }
+    }
+
+    fn push(&mut self, name: String, ty: T, optional: bool) {
+        if optional {
+            self.optional.push(name.clone());
+        }
+        self.members.push((name, ty));
+    }
+
+    pub fn is_optional(&self, name: &str) -> bool {
+        self.optional.iter().any(|n| n == name)
+    }
+
+    pub fn map<U>(&self, mut to: impl FnMut(&T) -> U) -> Props<U> {
+        let members = self.members.iter().map(|(n, t)| (n.clone(), to(t))).collect();
+        Props { members, optional: self.optional.clone() }
+    }
+}
+
+impl<T> std::ops::Deref for Props<T> {
+    type Target = [(String, T)];
+
+    fn deref(&self) -> &Self::Target {
+        &self.members
+    }
+}
+
 /// A type as written.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TypeExpr {
@@ -10,7 +48,7 @@ pub enum TypeExpr {
     Number,
     Array(Box<TypeExpr>),
     Union(Vec<TypeExpr>),
-    Object(Vec<(String, TypeExpr)>),
+    Object(Props<TypeExpr>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -96,10 +134,14 @@ pub fn typedefs(doc: &str) -> Vec<(String, TypeExpr)> {
             // `@typedef {Object} Options` and a `@property` per key
             "property" | "prop" => {
                 let Some((_, ty)) = out.last_mut() else { continue };
-                let prop = (tag.name.clone(), tag.ty.as_ref().map_or(TypeExpr::Unknown, |(t, _)| parse(t)));
-                match ty {
-                    TypeExpr::Object(props) => props.push(prop),
-                    _ => *ty = TypeExpr::Object(vec![prop]),
+                let prop = tag.ty.as_ref().map_or(TypeExpr::Unknown, |(t, _)| parse(t));
+                // `[name]`, or `{T=}`
+                let optional = tag.rest.starts_with('[') || tag.ty.as_ref().is_some_and(|(t, _)| t.trim_end().ends_with('='));
+                if !matches!(ty, TypeExpr::Object(_)) {
+                    *ty = TypeExpr::Object(Props::new(Vec::new()));
+                }
+                if let TypeExpr::Object(props) = ty {
+                    props.push(tag.name.clone(), prop, optional);
                 }
             }
             _ => {}
@@ -234,7 +276,7 @@ impl Parser<'_> {
 
     /// The members after `{`; `Unknown` if other keys are allowed.
     fn object(&mut self) -> Option<TypeExpr> {
-        let mut props = Vec::new();
+        let mut props = Props::new(Vec::new());
         let mut open = false;
         loop {
             while self.eat(";") || self.eat(",") {}
@@ -254,15 +296,15 @@ impl Parser<'_> {
             if name == "readonly" && !self.rest.starts_with([':', '?', '(']) {
                 name = self.word()?;
             }
-            self.eat("?");
+            let optional = self.eat("?");
             if self.rest.starts_with(['(', '<']) {
                 self.skip_member();
-                props.push((name, TypeExpr::Unknown));
+                props.push(name, TypeExpr::Unknown, optional);
                 continue;
             }
             if !self.eat(":") {
                 // `{ name }`: any type
-                props.push((name, TypeExpr::Unknown));
+                props.push(name, TypeExpr::Unknown, optional);
                 continue;
             }
             let before = self.rest;
@@ -274,7 +316,7 @@ impl Parser<'_> {
                 self.rest = before;
                 self.skip_member();
             }
-            props.push((name, ty.unwrap_or(TypeExpr::Unknown)));
+            props.push(name, ty.unwrap_or(TypeExpr::Unknown), optional);
         }
         Some(if open { TypeExpr::Unknown } else { TypeExpr::Object(props) })
     }
@@ -306,16 +348,21 @@ mod tests {
         TypeExpr::Name(n.into(), Vec::new())
     }
 
+    fn object(members: &[(&str, TypeExpr)], optional: &[&str]) -> TypeExpr {
+        let members = members.iter().map(|(n, t)| ((*n).to_owned(), t.clone())).collect();
+        TypeExpr::Object(Props { members, optional: optional.iter().map(|n| (*n).to_owned()).collect() })
+    }
+
     #[test]
     fn reads_the_types_apps_script_code_uses() {
         assert_eq!(parse("A | B[]"), TypeExpr::Union(vec![name("A"), TypeExpr::Array(Box::new(name("B")))]));
         assert_eq!(parse("Array.<string>"), TypeExpr::Name("Array".into(), vec![name("string")]));
         assert_eq!(parse("?Schema.Request="), name("Schema.Request"));
         assert_eq!(parse("'a'"), TypeExpr::Text("a".into()));
-        let object = TypeExpr::Object(vec![("a".into(), name("X")), ("b".into(), TypeExpr::Unknown)]);
-        assert_eq!(parse("{a?: X, b: function(T): U}"), object);
-        assert_eq!(parse("{\n  /** Doc; */\n  a?: X;\n  b(c: d): void;\n}"), object);
-        assert_eq!(parse("{ readonly a: X\n b: [A, B] }"), object);
+        let members = [("a", name("X")), ("b", TypeExpr::Unknown)];
+        assert_eq!(parse("{a?: X, b: function(T): U}"), object(&members, &["a"]));
+        assert_eq!(parse("{\n  /** Doc; */\n  a?: X;\n  b(c: d): void;\n}"), object(&members, &["a"]));
+        assert_eq!(parse("{ readonly a: X\n b: [A, B] }"), object(&members, &[]));
         for unknown in ["function(A): B", "[A, B]", "{[key: string]: A}", "A & B", "keyof A", ""] {
             assert_eq!(parse(unknown), TypeExpr::Unknown, "{unknown}");
         }
@@ -330,6 +377,6 @@ mod tests {
         assert_eq!(tags[2].ty.as_ref().unwrap().0, "A|B");
         assert_eq!(tags.len(), 3);
         let defs = typedefs("/**\n * @typedef {Object} Options\n * @property {string} [name]\n */");
-        assert_eq!(defs, [("Options".into(), TypeExpr::Object(vec![("name".into(), name("string"))]))]);
+        assert_eq!(defs, [("Options".into(), object(&[("name", name("string"))], &["name"]))]);
     }
 }

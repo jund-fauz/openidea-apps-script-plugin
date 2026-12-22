@@ -13,15 +13,23 @@ use openidea_plugin::{
 use crate::environment::{self as env, LibraryConfig, ProjectConfig, is_inside, slashes};
 use crate::model::{Edit, File, Library, World};
 use crate::typings::{self, BaseTypes};
+use crate::versions::{self, Dependency, Problem};
 use crate::{checks, completion, hints, imports};
 
 const STATUS: &str = "environment";
 const START: &str = "start";
+const VERSIONS: &str = "versions";
 /// The host refuses shorter timers.
 const START_DELAY_MS: u32 = 250;
 const TYPE_DELAY_MS: u32 = 300;
-/// A status item menu has at most 64 entries.
-const MAX_MENU_LIBRARIES: usize = 50;
+/// A status item menu has at most 64 entries, and a library can have two.
+const MAX_MENU_LIBRARIES: usize = 25;
+/// The host watches at most 32 paths.
+const MAX_WATCHED: usize = 32;
+const NODE_URL: &str = "https://nodejs.org/en/download";
+const API_URL: &str = "https://script.google.com/home/usersettings";
+const INSTALL_CLASP: &str = "npm install -g @google/clasp";
+const LOG_IN: &str = "clasp login";
 
 #[derive(Default)]
 struct State {
@@ -38,7 +46,39 @@ pub struct Main {
     projects: BTreeMap<String, State>,
     /// Roots that were looked at, also those with the environment off.
     seen: BTreeSet<String>,
+    /// Libraries by name, or `NAME@version`.
     libraries: BTreeMap<String, Rc<Library>>,
+    /// The libraries in the `appsscript.json` of each project that was looked at.
+    manifests: BTreeMap<String, Vec<Dependency>>,
+    /// Failed downloads already shown, by project, so that the same one isn't on every change.
+    reported: BTreeMap<String, BTreeSet<String>>,
+    /// Folders outside the projects that are watched, by project.
+    watched: BTreeMap<String, BTreeSet<String>>,
+}
+
+/// How a project's scripts are connected to the generated types.
+#[derive(Debug, PartialEq, Eq)]
+enum Connection {
+    Connected,
+    /// The project has a configuration of its own, with this name.
+    Other(&'static str),
+    NotAllowed,
+    Missing,
+}
+
+/// A line of the status item's menu.
+enum Entry {
+    Header(&'static str),
+    Separator,
+    Command { label: String, id: &'static str, arg: Option<String> },
+}
+
+fn entry(label: impl Into<String>, id: &'static str) -> Entry {
+    Entry::Command { label: label.into(), id, arg: None }
+}
+
+fn entry_for(label: String, id: &'static str, arg: &str) -> Entry {
+    Entry::Command { label, id, arg: Some(arg.to_owned()) }
 }
 
 fn is_on(setting: &str) -> bool {
@@ -78,33 +118,80 @@ impl State {
 impl Main {
     // Projects
 
-    fn library(&mut self, config: &LibraryConfig) -> Rc<Library> {
-        if let Some(library) = self.libraries.get(&config.name) {
+    fn library(&mut self, config: &LibraryConfig, version: Option<&Dependency>) -> Rc<Library> {
+        let version = version.and_then(|d| Some((d.version?, versions::read(&d.script_id, d.version?)?)));
+        let key = version.as_ref().map_or_else(|| config.name.clone(), |(v, _)| format!("{}@{v}", config.name));
+        if let Some(library) = self.libraries.get(&key) {
             return library.clone();
         }
-        let library = Rc::new(env::read_library(config).0);
-        self.libraries.insert(config.name.clone(), library.clone());
+        let library = Rc::new(env::read_library(config, version.map(|(_, files)| files)).0);
+        self.libraries.insert(key, library.clone());
         library
+    }
+
+    /// Forgets a library with all its versions. True if any was known.
+    fn forget(&mut self, name: &str) -> bool {
+        let before = self.libraries.len();
+        self.libraries.retain(|key, _| key.split('@').next() != Some(name));
+        self.libraries.len() != before
+    }
+
+    /// The manifest's entry of a library.
+    fn dependency(&self, root: &str, name: &str) -> Option<&Dependency> {
+        self.manifests.get(root)?.iter().find(|d| d.name == name)
+    }
+
+    /// The version of a library the project uses in place of the library's own files.
+    fn pin(&self, root: &str, name: &str) -> Option<&Dependency> {
+        self.dependency(root, name).filter(|d| d.version.is_some_and(|v| versions::is_downloaded(&d.script_id, v)))
+    }
+
+    /// The name with the version the project uses, such as `MASTER v57`.
+    fn label(&self, root: &str, name: &str) -> String {
+        match self.pin(root, name).and_then(|d| d.version) {
+            Some(version) => format!("{name} v{version}"),
+            None => name.to_owned(),
+        }
+    }
+
+    fn version_text(&self, root: &str, name: &str) -> Option<String> {
+        Some(match self.dependency(root, name)?.version {
+            None => "HEAD".into(),
+            Some(v) if self.pin(root, name).is_some() => format!("v{v}"),
+            Some(v) => format!("v{v}, not loaded"),
+        })
+    }
+
+    /// What is active, for display.
+    fn active_labels(&self, root: &str, config: &ProjectConfig) -> Vec<String> {
+        let base = config.has_base().then(|| env::BASE.to_owned());
+        base.into_iter().chain(config.active.iter().map(|n| self.label(root, n))).collect()
     }
 
     /// Reads the project again if its environment is on.
     fn load(&mut self, project: &Project) -> Result<(), Error> {
         let root = root_of(project)?;
         self.seen.insert(root.clone());
-        let config = env::project_config(&root);
+        let mut config = env::project_config(&root);
+        let manifest = versions::read_manifest(project).map(|(_, text)| versions::parse(&text));
+        self.manifests.insert(root.clone(), manifest.unwrap_or_default());
         if !config.enabled {
             if self.projects.remove(&root).is_some() {
                 clear_problems(&root);
             }
             if config.typed {
-                self.write_typings(project, &root, &State::default());
+                self.write_typings(project, &root, &State::default())?;
             }
             return Ok(());
         }
         let _task = host::begin_task("Reading Apps Script files", false);
         let configs = env::libraries();
         let active: Vec<_> = configs.iter().filter(|l| config.active.contains(&l.name)).collect();
-        let libraries = active.iter().map(|l| self.library(l)).collect();
+        let mut libraries = Vec::new();
+        for library in &active {
+            let pin = self.pin(&root, &library.name).cloned();
+            libraries.push(self.library(library, pin.as_ref()));
+        }
         let is_library = |path: &str| active.iter().any(|l| l.paths.iter().any(|p| is_inside(path, p)));
         let files = env::scripts(project, &root, "", false)
             .into_iter()
@@ -112,9 +199,18 @@ impl Main {
             .filter_map(|p| env::read_script(project, &p))
             .map(|f| (f.path.clone(), Rc::new(f)))
             .collect();
-        let state = State { config, files, libraries, types: env::read_base_types(project) };
-        if state.config.typed {
-            self.write_typings(project, &root, &state);
+        let types = if config.has_base() { env::read_base_types(project) } else { Vec::new() };
+        let is_new = !config.typed;
+        config.typed = true;
+        let mut state = State { config, files, libraries, types };
+        let connection = self.connect(project, &root, &state, is_new).unwrap_or_else(|e| {
+            host::log(openidea_plugin::LogLevel::Warn, &format!("types of {root}: {e}"));
+            Connection::Missing
+        });
+        state.config.typed = connection == Connection::Connected;
+        // a file that was there once and is gone stays away until the environment is enabled again
+        if connection != Connection::Missing && state.config.typed == is_new {
+            env::save_project(&root, &state.config)?;
         }
         self.projects.insert(root.clone(), state);
         self.check(&root);
@@ -124,6 +220,7 @@ impl Main {
     fn load_once(&mut self, project: &Project) {
         if root_of(project).is_ok_and(|root| !self.seen.contains(&root)) {
             let _ = self.load(project);
+            request_versions();
         }
     }
 
@@ -144,11 +241,14 @@ impl Main {
         let configs = env::libraries();
         let mut changed = false;
         let mut stale = false;
+        let mut manifest = false;
         for path in paths {
             let absolute = if is_inside(&slashes(path), root) { slashes(path) } else { format!("{root}/{}", slashes(path)) };
+            let name = absolute.rsplit('/').next().unwrap_or_default();
+            manifest |= name == versions::MANIFEST || name == versions::CLASP_FILE;
             for library in &configs {
                 if library.paths.iter().any(|p| is_inside(&absolute, p) || is_inside(p, &absolute)) {
-                    stale |= self.libraries.remove(&library.name).is_some();
+                    stale |= self.forget(&library.name);
                 }
             }
             let Some(state) = self.projects.get_mut(root) else { continue };
@@ -168,10 +268,14 @@ impl Main {
                 None => drop(state.files.remove(&absolute)),
             }
         }
+        if manifest {
+            let _ = self.load(&project);
+            request_versions();
+        }
         if stale {
             self.load_all();
         }
-        changed || stale
+        changed || stale || manifest
     }
 
     // Problems
@@ -200,60 +304,89 @@ impl Main {
 
     // Types for the language server
 
-    fn write_typings(&self, project: &Project, root: &str, state: &State) {
-        let Ok(folder) = host::fs::plugin_dir().map(|d| slashes(&d)) else { return };
-        let Some(empty) = File::parse("", "") else { return };
-        let types = if state.config.enabled { base_types(project) } else { BaseTypes::None };
+    fn write_typings(&self, project: &Project, root: &str, state: &State) -> Result<(), Error> {
+        let folder = slashes(&host::fs::plugin_dir()?);
+        let Some(empty) = File::parse("", "") else { return Ok(()) };
+        let types = match &state.config {
+            c if !c.enabled => BaseTypes::Off,
+            c if c.without_base => BaseTypes::None,
+            _ => base_types(project),
+        };
         if types == BaseTypes::Bundled {
             env::write_bundled_types(&folder);
         }
         for (name, text) in typings::generate(state.world(&empty), &key_of(root), &types) {
             env::write_changed(&format!("{folder}/{name}"), &text);
         }
+        Ok(())
+    }
+
+    /// Writes the types of a project, and its `jsconfig.json` if it is the plugin's own or, with
+    /// `create`, isn't there.
+    fn connect(&self, project: &Project, root: &str, state: &State, create: bool) -> Result<Connection, Error> {
+        self.write_typings(project, root, state)?;
+        let base = config_base(root)?;
+        let inside = |p: &String| Some(p.strip_prefix(&format!("{root}/"))?.to_owned());
+        let configs = env::libraries();
+        let active = configs.iter().filter(|l| state.config.active.contains(&l.name));
+        let exclude: Vec<String> = active.flat_map(|l| l.paths.iter().filter_map(inside)).collect();
+        let wanted = typings::jsconfig(&base, &exclude);
+        for name in ["jsconfig.json", "tsconfig.json"] {
+            let Ok(text) = project.read_file(name) else {
+                if project.exists(name)? {
+                    return Ok(Connection::Other(name));
+                }
+                continue;
+            };
+            if name == "jsconfig.json" && typings::is_own_jsconfig(&text) {
+                if text.replace("\r\n", "\n") == wanted {
+                    return Ok(Connection::Connected);
+                }
+                return write_config(project, &wanted);
+            }
+            return Ok(if text.contains(&base) { Connection::Connected } else { Connection::Other(name) });
+        }
+        if create { write_config(project, &wanted) } else { Ok(Connection::Missing) }
+    }
+
+    /// Connects the project, and says what is left to do. True if it said something.
+    fn connect_and_tell(&mut self, project: &Project, title: &str, body: &str) -> Result<bool, Error> {
+        let root = root_of(project)?;
+        let mut config = env::project_config(&root);
+        let Some(state) = self.projects.get(&root) else { return Ok(false) };
+        let done = self.connect(project, &root, state, true)?;
+        let typed = done == Connection::Connected;
+        if typed != config.typed {
+            config.typed = typed;
+            env::save_project(&root, &config)?;
+            if let Some(state) = self.projects.get_mut(&root) {
+                state.config.typed = typed;
+            }
+        }
+        match done {
+            Connection::Connected | Connection::Missing => return Ok(false),
+            Connection::Other(name) => {
+                let line = format!("\"extends\": \"{}\"", config_base(&root)?);
+                info(title, &format!("{body}\n{name} is the project's own and was not changed. For types, add to it:\n{line}"));
+            }
+            Connection::NotAllowed => {
+                let actions = [NotificationAction::new("Permissions", "show-permissions")];
+                let text = "For types, allow the plugin to write project files, then enable the environment again.";
+                warn(title, &format!("{body}\n{text}"), &actions);
+            }
+        }
+        Ok(true)
     }
 
     fn create_jsconfig(&mut self, project: &Project) -> Result<(), Error> {
-        let root = root_of(project)?;
         let title = "Apps Script jsconfig.json";
-        let Some(state) = self.projects.get(&root) else {
-            return Err(Error::Failed("Enable the Apps Script environment first.".into()));
-        };
-        let base = format!("{}/{}", slashes(&host::fs::plugin_dir()?), typings::base_name(&key_of(&root)));
-        let existing = ["jsconfig.json", "tsconfig.json"].into_iter().find(|n| project.exists(n).unwrap_or(false));
-        if let Some(name) = existing {
-            let line = format!("\"extends\": \"{base}\"");
-            if !project.read_file(name).is_ok_and(|t| t.contains(&base)) {
-                info(title, &format!("{name} already exists and was not changed. To use the libraries in it, add:\n{line}"));
-            } else {
-                info(title, &format!("{name} already uses the Apps Script environment."));
-            }
-        } else {
-            let question = format!(
-                "Creates {root}/jsconfig.json, so that JavaScript completion and types know Apps Script, the active \
-                 libraries and the globals of other files. clasp does not upload it. It names a folder of this \
-                 computer, so don't commit it."
-            );
-            if !host::confirm("Create jsconfig.json?", &question)? {
-                return Ok(());
-            }
-            let inside = |p: &String| Some(p.strip_prefix(&format!("{root}/"))?.to_owned());
-            let configs = env::libraries();
-            let active = configs.iter().filter(|l| state.config.active.contains(&l.name));
-            let exclude: Vec<String> = active.flat_map(|l| l.paths.iter().filter_map(inside)).collect();
-            match project.write_file("jsconfig.json", &typings::jsconfig(&base, &exclude)) {
-                Ok(()) => info(title, "Created jsconfig.json. Restart the JavaScript language server if nothing changes."),
-                Err(Error::Denied(_)) => {
-                    let actions = [NotificationAction::new("Permissions", "show-permissions")];
-                    warn(title, "Allow the plugin to write project files, then run the command again.", &actions);
-                    return Ok(());
-                }
-                Err(e) => return Err(e),
-            }
+        if !self.projects.contains_key(&root_of(project)?) {
+            return Err(Error::Invalid("Enable the Apps Script environment first.".into()));
         }
-        let mut config = env::project_config(&root);
-        config.typed = true;
-        env::save_project(&root, &config)?;
-        self.load(project)
+        if !self.connect_and_tell(project, title, "")? {
+            info(title, "jsconfig.json is up to date. Restart the JavaScript language server if types are missing.");
+        }
+        Ok(())
     }
 
     // The environment of a project
@@ -266,23 +399,26 @@ impl Main {
     }
 
     fn set_enabled(&mut self, project: &Project, on: bool) -> Result<(), Error> {
-        let mut config = env::project_config(&root_of(project)?);
-        let before = std::mem::take(&mut config.active);
-        config.enabled = on;
-        if on {
-            config.active = env::libraries().into_iter().filter(|l| l.auto_enable).map(|l| l.name).collect();
-        }
+        let root = root_of(project)?;
+        let mut config = env::project_config(&root);
+        let before = self.active_labels(&root, &config);
+        let libraries = env::libraries();
+        let auto = libraries.iter().filter(|l| on && l.auto_enable).map(|l| l.name.clone()).collect();
+        config.switch(on, auto);
         self.set_environment(project, &config)?;
-        let (title, label, names) = if on {
-            ("Apps Script Environment Enabled", "Active", with_base(&config.active))
-        } else {
-            ("Apps Script Environment Disabled", "Disabled", with_base(&before))
-        };
-        let body = format!("{label} libraries: {names}");
-        if on && !config.typed {
-            // the language server only takes types from a configuration file
-            let body = format!("{body}\nFor completion and types of SpreadsheetApp and the like, create a jsconfig.json.");
-            let actions = [NotificationAction::new("Create jsconfig.json...", "create-jsconfig")];
+        if !on {
+            info("Apps Script Environment Disabled", &format!("Disabled libraries: {}.", before.join(", ")));
+            return Ok(());
+        }
+        request_versions();
+        let title = "Apps Script Environment Enabled";
+        let body = format!("Active libraries: {}.", self.active_labels(&root, &config).join(", "));
+        if self.connect_and_tell(project, title, &body)? {
+            return Ok(());
+        }
+        if libraries.is_empty() {
+            let body = format!("{body}\nTo use a library such as MASTER, import it once.");
+            let actions = [NotificationAction::new("Import Apps Script Library...", "import-library")];
             if host::notify_with_actions(NotificationLevel::Info, title, &body, &actions).is_ok() {
                 return Ok(());
             }
@@ -291,81 +427,277 @@ impl Main {
         Ok(())
     }
 
-    fn toggle_library(&mut self, project: &Project, name: &str) -> Result<(), Error> {
+    /// Switches one library, or with `None` the Apps Script types, and nothing else.
+    fn toggle(&mut self, project: &Project, name: Option<&str>) -> Result<(), Error> {
         let mut config = env::project_config(&root_of(project)?);
-        match config.active.iter().position(|n| n == name) {
-            Some(at) => drop(config.active.remove(at)),
-            None => {
-                config.active.push(name.to_owned());
-                config.enabled = true;
-            }
+        let mut base = config.has_base();
+        let mut active = std::mem::take(&mut config.active);
+        match name {
+            None => base = !base,
+            Some(name) => match active.iter().position(|n| n == name) {
+                Some(at) => drop(active.remove(at)),
+                None => active.push(name.to_owned()),
+            },
         }
-        self.set_environment(project, &config)
+        config.switch(base, active);
+        self.set_environment(project, &config)?;
+        request_versions();
+        Ok(())
     }
 
     fn show_status(&self, project: &Project) {
         let Ok(root) = root_of(project) else { return };
         let config = env::project_config(&root);
         let _ = host::set_context("enabled", config.enabled);
-        let active = config.active.len() + 1;
-        let (text, tooltip) = if !config.enabled {
+        let active = self.active_labels(&root, &config);
+        let (text, tooltip) = if active.is_empty() {
             ("GAS: OFF".into(), "Apps Script Environment: Disabled (click to manage)".into())
         } else {
-            let text = if active > 1 { format!("GAS: ON ({active})") } else { "GAS: ON".into() };
-            (text, format!("Apps Script Environment: Enabled\nActive: {}", with_base(&config.active)))
+            let text = if active.len() > 1 { format!("GAS: ON ({})", active.len()) } else { "GAS: ON".into() };
+            (text, format!("Apps Script Environment: Enabled\nActive: {}", active.join(", ")))
         };
         let item = StatusItem { text, tooltip: Some(tooltip), command: Some("manage".into()) };
+        let entries = self.entries(&root, &config).into_iter().map(|e| match e {
+            Entry::Header(text) => StatusMenuEntry::Header(text.into()),
+            Entry::Separator => StatusMenuEntry::Separator,
+            Entry::Command { label, id, arg: None } => StatusMenuEntry::action(label, id),
+            Entry::Command { label, id, arg: Some(arg) } => StatusMenuEntry::action(label, id).with_argument(&arg),
+        });
+        let _ = host::set_window_status_item_menu(STATUS, &item, &entries.collect::<Vec<_>>());
+    }
+
+    fn entries(&self, root: &str, config: &ProjectConfig) -> Vec<Entry> {
         let mark = |on: bool| if on { "✓ " } else { "    " };
-        let mut menu = vec![
+        let mut out = vec![
             if config.enabled {
-                StatusMenuEntry::action("Disable Apps Script Environment", "disable")
+                entry("Disable Apps Script Environment", "disable")
             } else {
-                StatusMenuEntry::action("Enable Apps Script Environment", "enable")
+                entry("Enable Apps Script Environment", "enable")
             },
-            StatusMenuEntry::Header("Libraries".into()),
-            StatusMenuEntry::action(
-                format!("{}{} [base]", mark(config.enabled), env::BASE),
-                if config.enabled { "disable" } else { "enable" },
-            ),
+            Entry::Header("Libraries"),
+            entry(format!("{}{} [base]", mark(config.has_base()), env::BASE), "toggle-base"),
         ];
-        for library in env::libraries().iter().take(MAX_MENU_LIBRARIES) {
-            let on = config.enabled && config.active.contains(&library.name);
+        let libraries = env::libraries();
+        for library in libraries.iter().take(MAX_MENU_LIBRARIES) {
+            let on = mark(config.active.contains(&library.name));
+            let version = self.version_text(root, &library.name).map(|v| format!(" ({v})")).unwrap_or_default();
             let auto = if library.auto_enable { " [auto]" } else { "" };
-            let label = format!("{}{}{auto}", mark(on), library.name);
-            menu.push(StatusMenuEntry::action(label, "toggle-library").with_argument(&library.name));
+            out.push(entry_for(format!("{on}{}{version}{auto}", library.name), "toggle-library", &library.name));
         }
-        menu.push(StatusMenuEntry::Separator);
-        menu.push(StatusMenuEntry::action("Import Apps Script Library...", "import-library"));
-        menu.push(StatusMenuEntry::action("Configure Apps Script Libraries...", "configure"));
-        menu.push(StatusMenuEntry::action("Create jsconfig.json for Apps Script...", "create-jsconfig"));
-        let _ = host::set_window_status_item_menu(STATUS, &item, &menu);
+        let versioned = self.managed(root);
+        if !versioned.is_empty() {
+            out.push(Entry::Header("Versions"));
+        }
+        for library in versioned.iter().take(MAX_MENU_LIBRARIES) {
+            out.push(entry_for(format!("Change {} Version...", library.name), "change-version", &library.name));
+        }
+        out.push(Entry::Separator);
+        out.push(entry("Import Apps Script Library...", "import-library"));
+        out.push(entry("Configure Apps Script Environment...", "configure"));
+        out
     }
 
     /// The status item's menu as a picker, for the keyboard and until the menu is set.
-    fn manage(&mut self, project: &Project) -> Result<(), Error> {
-        let config = env::project_config(&root_of(project)?);
-        let mut items = vec![PickItem {
-            key: if config.enabled { "disable" } else { "enable" }.into(),
-            label: if config.enabled { "Disable Apps Script Environment" } else { "Enable Apps Script Environment" }.into(),
-            description: None,
-        }];
-        items.extend(env::libraries().into_iter().map(|l| {
-            let on = config.enabled && config.active.contains(&l.name);
-            PickItem {
-                key: format!("library:{}", l.name),
-                label: format!("{} {}", if on { "Deactivate" } else { "Activate" }, l.name),
-                description: l.auto_enable.then(|| "auto".into()),
+    fn manage(&mut self, project: &Project, ctx: &Invocation) -> Result<(), Error> {
+        let root = root_of(project)?;
+        let mut commands = Vec::new();
+        let mut items = Vec::new();
+        for entry in self.entries(&root, &env::project_config(&root)) {
+            if let Entry::Command { label, id, arg } = entry {
+                items.push(item(&commands.len().to_string(), label.trim_start()));
+                commands.push((id, arg));
             }
-        }));
-        items.push(item("import", "Import Apps Script Library..."));
-        items.push(item("configure", "Configure Apps Script Libraries..."));
-        match host::pick("Apps Script Environment", &items)?.as_deref() {
-            Some("enable") => self.set_enabled(project, true),
-            Some("disable") => self.set_enabled(project, false),
-            Some("import") => self.import_library(Some(project)),
-            Some("configure") => self.configure(Some(project)),
-            Some(key) => self.toggle_library(project, key.trim_start_matches("library:")),
+        }
+        let picked = host::pick("Apps Script Environment", &items)?.and_then(|key| key.parse::<usize>().ok());
+        match picked.and_then(|at| commands.get(at)) {
+            Some((id, arg)) => self.run(id, ctx, arg.as_deref()),
             None => Ok(()),
+        }
+    }
+
+    // Library versions
+
+    /// The configured libraries that the project's manifest lists.
+    fn managed(&self, root: &str) -> Vec<Dependency> {
+        let configs = env::libraries();
+        let listed = self.manifests.get(root).into_iter().flatten();
+        listed.filter(|d| configs.iter().any(|l| l.name == d.name)).cloned().collect()
+    }
+
+    /// Downloads the versions the manifests of the projects name and that aren't there yet.
+    fn download_versions(&mut self) {
+        for root in self.projects.keys().cloned().collect::<Vec<_>>() {
+            let Some(project) = host::project_of(&root) else { continue };
+            let mut failures = Vec::new();
+            let mut downloaded = false;
+            for library in self.managed(&root) {
+                let Some(version) = library.version else { continue };
+                if versions::is_downloaded(&library.script_id, version) {
+                    continue;
+                }
+                let _task = host::begin_task(&format!("Downloading {} v{version}", library.name), false);
+                match versions::download(&project, &library.script_id, version) {
+                    Ok(()) => downloaded = true,
+                    Err(problem) => failures.push((format!("{} v{version}: {}", library.name, problem.text()), problem)),
+                }
+            }
+            if downloaded {
+                let _ = self.load(&project);
+                let _ = project.refresh_line_markers(None);
+            }
+            self.report(&root, &failures);
+        }
+    }
+
+    fn report(&mut self, root: &str, failures: &[(String, Problem)]) {
+        let messages: BTreeSet<String> = failures.iter().map(|(m, _)| m.clone()).collect();
+        let before = self.reported.insert(root.to_owned(), messages.clone()).unwrap_or_default();
+        if messages.is_subset(&before) {
+            return;
+        }
+        let body = format!(
+            "{}. The library's own files are used instead, which may differ from the version Apps Script runs.",
+            messages.into_iter().collect::<Vec<_>>().join("; ")
+        );
+        let retry = NotificationAction::new("Retry", "retry-versions");
+        notify_problem(&body, failures.iter().any(|(_, p)| p.needs_setup()), retry);
+    }
+
+    fn change_version(&mut self, project: &Project, name: Option<&str>) -> Result<(), Error> {
+        let root = root_of(project)?;
+        let mut libraries = self.managed(&root);
+        if let Some(name) = name {
+            libraries.retain(|l| l.name == name);
+        }
+        let library = match &libraries[..] {
+            [] => return Err(Error::Invalid("appsscript.json lists none of the configured libraries.".into())),
+            [library] => library.clone(),
+            many => {
+                let items: Vec<_> = many.iter().map(|l| item(&l.name, &l.name)).collect();
+                let picked = host::pick("Library", &items)?;
+                let Some(library) = many.iter().find(|l| Some(&l.name) == picked.as_ref()) else { return Ok(()) };
+                library.clone()
+            }
+        };
+        let name = &library.name;
+        let found = {
+            let _task = host::begin_task(&format!("Reading versions of {name}"), false);
+            versions::list(project, &library.script_id)
+        };
+        let found = match found {
+            Ok(found) => found,
+            Err(problem) => {
+                let body = format!("Cannot list the versions of {name}: {}.", problem.text());
+                let retry = NotificationAction::new("Retry", "change-version").argument(name);
+                notify_problem(&body, problem.needs_setup(), retry);
+                return Ok(());
+            }
+        };
+        let marks = |marks: &[(&str, bool)]| {
+            let on: Vec<&str> = marks.iter().filter(|(_, on)| *on).map(|(m, _)| *m).collect();
+            if on.is_empty() { String::new() } else { format!("  ({})", on.join(", ")) }
+        };
+        let head = format!("HEAD, the library's own files{}", marks(&[("current", library.version.is_none())]));
+        let mut items = vec![item("0", &head)];
+        items.extend(found.iter().enumerate().map(|(i, v)| PickItem {
+            key: v.number.to_string(),
+            label: format!("{}{}", v.number, marks(&[("current", library.version == Some(v.number)), ("latest", i == 0)])),
+            description: Some(v.description.clone()).filter(|d| !d.trim().is_empty()),
+        }));
+        let Some(picked) = host::pick(&format!("{name} Version in appsscript.json"), &items)? else { return Ok(()) };
+        let version = picked.parse().ok().filter(|v| *v > 0);
+        if version == library.version {
+            return Ok(());
+        }
+        // read again: the dialogs may have been open for a while
+        let changed = versions::read_manifest(project)
+            .and_then(|(path, text)| Some((path, versions::with_version(&text, name, version)?)));
+        let Some((path, text)) = changed else {
+            return Err(Error::Invalid(format!("The entry of {name} in appsscript.json could not be changed.")));
+        };
+        match project.write_file(&path, &text) {
+            Ok(()) => {}
+            Err(Error::Denied(_)) => {
+                let actions = [NotificationAction::new("Permissions", "show-permissions")];
+                warn(VERSIONS_TITLE, "Allow the plugin to write project files to change appsscript.json.", &actions);
+                return Ok(());
+            }
+            Err(e) => return Err(e),
+        }
+        self.load(project)?;
+        request_versions();
+        self.show_status(project);
+        Ok(())
+    }
+
+    /// Explains how to install clasp and log in to it, and checks the result.
+    fn set_up_clasp(&mut self, project: &Project) -> Result<(), Error> {
+        loop {
+            let state = {
+                let _task = host::begin_task("Checking clasp", false);
+                versions::check_setup(project)
+            };
+            let title = match &state {
+                Ok(()) => {
+                    self.reported.clear();
+                    request_versions();
+                    "Set Up clasp: clasp is installed and logged in".to_owned()
+                }
+                Err(problem) => format!("Set Up clasp: {}", problem.text()),
+            };
+            let step = |key: &str, label: &str, text: &str| PickItem {
+                key: key.into(),
+                label: label.into(),
+                description: Some(text.into()),
+            };
+            let items = [
+                item("check", "Check Again"),
+                step("node", "1. Install Node.js 20 or newer, if you do not have it", "nodejs.org"),
+                step("install", "2. Copy the command that installs or updates clasp", INSTALL_CLASP),
+                step("allow", "3. Allow the plugin to run clasp", "clear and select it again if clasp was installed later"),
+                step("api", "4. Turn on the Google Apps Script API for your account", "script.google.com"),
+                step("login", "5. Copy the command that logs in", LOG_IN),
+            ];
+            match host::pick(&title, &items)?.as_deref() {
+                Some("check") => {}
+                Some("node") => return host::open_url(NODE_URL),
+                Some("api") => return host::open_url(API_URL),
+                Some("allow") => return host::open_permissions(),
+                Some(key) => {
+                    let command = if key == "install" { INSTALL_CLASP } else { LOG_IN };
+                    if host::copy_to_clipboard(command).is_ok() {
+                        info("Set Up clasp", &format!("Copied. Run it in a terminal: {command}"));
+                    } else {
+                        info("Set Up clasp", &format!("Run this in a terminal: {command}"));
+                    }
+                    return Ok(());
+                }
+                None => return Ok(()),
+            }
+        }
+    }
+
+    /// Watches the folders of the project's libraries that are outside the projects.
+    fn watch(&mut self, project: &Project) {
+        let Ok(root) = root_of(project) else { return };
+        let mut folders = BTreeSet::new();
+        for library in self.projects.get(&root).into_iter().flat_map(|s| &s.libraries) {
+            let Some(config) = env::libraries().into_iter().find(|l| l.name == library.name) else { continue };
+            for path in config.paths.iter().filter(|p| host::project_of(p).is_none()) {
+                if host::fs::stat(path).is_err() {
+                    continue;
+                }
+                folders.insert(path.clone());
+                let inside = library.files.iter().filter(|f| is_inside(&f.path, path));
+                folders.extend(inside.filter_map(|f| f.path.rsplit_once('/')).map(|(folder, _)| folder.to_owned()));
+            }
+        }
+        if self.watched.get(&root).is_none_or(|w| *w != folders) {
+            let paths: Vec<&str> = folders.iter().take(MAX_WATCHED).map(String::as_str).collect();
+            if (!paths.is_empty() || self.watched.contains_key(&root)) && host::watch_paths(&paths).is_err() {
+                return;
+            }
+            self.watched.insert(root, folders);
         }
     }
 
@@ -375,7 +707,7 @@ impl Main {
         let mut libraries = env::libraries();
         let Some(name) = ask_name("", None, &libraries)? else { return Ok(()) };
         let Some(path) = ask_source(project)? else { return Ok(()) };
-        libraries.push(LibraryConfig { name: name.clone(), paths: vec![path], auto_enable: true, doc_url: String::new() });
+        libraries.push(LibraryConfig { name: name.clone(), paths: vec![path], auto_enable: true, ..LibraryConfig::default() });
         env::save_libraries(&libraries)?;
         if let Some(project) = project
             && let root = root_of(project)?
@@ -386,6 +718,7 @@ impl Main {
             env::save_project(&root, &config)?;
         }
         self.reload_library(&name);
+        request_versions();
         if let Some(project) = project {
             self.show_status(project);
         }
@@ -394,17 +727,17 @@ impl Main {
 
     /// Reads a library again, says how that went, and updates the projects.
     fn reload_library(&mut self, name: &str) {
-        self.libraries.remove(name);
+        self.forget(name);
         if let Some(config) = env::libraries().iter().find(|l| l.name == name) {
-            let (library, unreadable) = env::read_library(config);
+            let (library, unreadable) = env::read_library(config, None);
             let title = format!("Apps Script library {name}");
             let known = library.symbols.len();
             match unreadable {
                 Some(path) => {
                     let copy = if known > 0 { " Until then the last copy of it is used." } else { "" };
-                    let body = format!("{path} is not in an open project, and plugins can only read those.{copy}");
-                    let action = NotificationAction::new("Open as Project", "open-folder").argument(folder_of(&path));
-                    warn(&title, &body, &[action]);
+                    let body = format!("{path} is not in an open project, nor in a folder the plugin may read.{copy}");
+                    let open = NotificationAction::new("Open as Project", "open-folder").argument(folder_of(&path));
+                    warn(&title, &body, &[open, NotificationAction::new("Permissions", "show-permissions")]);
                 }
                 None if known == 0 => warn(&title, "No functions, classes or constants were found in its sources.", &[]),
                 None => info(&title, &format!("{known} functions, classes and constants are available.")),
@@ -416,13 +749,31 @@ impl Main {
 
     fn configure(&mut self, project: Option<&Project>) -> Result<(), Error> {
         let libraries = env::libraries();
+        let root = project.and_then(|p| root_of(p).ok());
         let mut items: Vec<PickItem> = libraries
             .iter()
-            .map(|l| PickItem { key: l.name.clone(), label: l.name.clone(), description: Some(l.paths.join(", ")) })
+            .map(|l| {
+                let is_active = root.as_ref().is_some_and(|r| env::project_config(r).active.contains(&l.name));
+                let version = root.as_ref().and_then(|r| self.version_text(r, &l.name));
+                let parts = [
+                    if is_active { "Active" } else { "Inactive" }.to_owned(),
+                    version.unwrap_or_else(|| "Own files".into()),
+                    if l.auto_enable { "auto-enable" } else { "manual" }.to_owned(),
+                    l.paths.join(", "),
+                ];
+                PickItem { key: l.name.clone(), label: l.name.clone(), description: Some(parts.join(" · ")) }
+            })
             .collect();
         // no library can have an empty name
         items.push(item("", "Import Apps Script Library..."));
-        let Some(name) = host::pick("Configure Apps Script Libraries", &items)? else { return Ok(()) };
+        items.push(item("@clasp", "Set Up clasp..."));
+        items.push(item("@settings", "Checks and Hints..."));
+        let Some(name) = host::pick("Configure Apps Script Environment", &items)? else { return Ok(()) };
+        match name.as_str() {
+            "@clasp" => return project.map_or(Ok(()), |p| self.set_up_clasp(p)),
+            "@settings" => return host::open_settings(None),
+            _ => {}
+        }
         match libraries.iter().position(|l| l.name == name) {
             Some(at) => self.edit_library(project, libraries, at),
             None => self.import_library(project),
@@ -437,9 +788,10 @@ impl Main {
             item("add", "Attach File or Folder..."),
             item("detach", "Detach File or Folder..."),
             item("auto", if library.auto_enable { "Don't Enable Automatically" } else { "Enable Automatically" }),
-            item("url", "Set Documentation URL..."),
+            item("url", "Add Documentation URL..."),
         ];
-        if !library.doc_url.is_empty() {
+        if !library.doc_urls.is_empty() {
+            items.push(item("edit-url", "Edit Documentation URL..."));
             items.push(item("docs", "Open Documentation"));
         }
         items.push(item("remove", "Remove..."));
@@ -468,14 +820,24 @@ impl Main {
             }
             "auto" => library.auto_enable = !library.auto_enable,
             "url" => {
-                let Some(url) = host::input("Documentation URL", Some(&library.doc_url))? else { return Ok(()) };
-                let url = url.trim();
-                if !url.is_empty() && !url.starts_with("https://") && !url.starts_with("http://") {
-                    return Err(Error::Invalid("The documentation URL must start with https:// or http://.".into()));
+                let Some(url) = ask_url("")? else { return Ok(()) };
+                if !url.is_empty() && !library.doc_urls.contains(&url) {
+                    library.doc_urls.push(url);
                 }
-                url.clone_into(&mut library.doc_url);
             }
-            "docs" => return host::open_url(&library.doc_url),
+            "edit-url" => {
+                let Some(at) = pick_url(&library.doc_urls)? else { return Ok(()) };
+                let Some(url) = ask_url(&library.doc_urls[at])? else { return Ok(()) };
+                if url.is_empty() {
+                    library.doc_urls.remove(at);
+                } else {
+                    library.doc_urls[at] = url;
+                }
+            }
+            "docs" => {
+                let Some(at) = pick_url(&library.doc_urls)? else { return Ok(()) };
+                return host::open_url(&library.doc_urls[at]);
+            }
             _ => {
                 let question = "It is removed from every project. Its files stay where they are.";
                 if !host::confirm(&format!("Remove the library {old}?"), question)? {
@@ -488,12 +850,13 @@ impl Main {
         env::save_libraries(&all)?;
         if new.as_ref() != Some(&old) {
             env::replace_in_projects(&old, new.as_deref())?;
-            self.libraries.remove(&old);
+            self.forget(&old);
         }
         match new {
             Some(name) if matches!(action.as_str(), "rename" | "add" | "detach") => self.reload_library(&name),
             _ => self.load_all(),
         }
+        request_versions();
         if let Some(project) = project {
             self.show_status(project);
         }
@@ -518,6 +881,35 @@ impl Main {
     }
 }
 
+const VERSIONS_TITLE: &str = "Apps Script library versions";
+
+/// Looks for missing versions soon, outside the current call.
+fn request_versions() {
+    let _ = host::schedule(VERSIONS, START_DELAY_MS);
+}
+
+fn notify_problem(body: &str, needs_setup: bool, retry: NotificationAction) {
+    let mut actions = Vec::new();
+    if needs_setup {
+        actions.push(NotificationAction::new("Set up clasp...", "set-up-clasp"));
+    }
+    actions.push(retry);
+    warn(VERSIONS_TITLE, body, &actions);
+}
+
+/// The configuration a project's `jsconfig.json` extends.
+fn config_base(root: &str) -> Result<String, Error> {
+    Ok(format!("{}/{}", slashes(&host::fs::plugin_dir()?), typings::base_name(&key_of(root))))
+}
+
+fn write_config(project: &Project, text: &str) -> Result<Connection, Error> {
+    match project.write_file("jsconfig.json", text) {
+        Ok(()) => Ok(Connection::Connected),
+        Err(Error::Denied(_)) => Ok(Connection::NotAllowed),
+        Err(e) => Err(e),
+    }
+}
+
 /// Removes the problems from a project's open files.
 fn clear_problems(root: &str) {
     for editor in host::open_editors().unwrap_or_default() {
@@ -534,11 +926,6 @@ fn base_types(project: &Project) -> BaseTypes {
         None if env::has_base_types(project) => BaseTypes::Project,
         None => BaseTypes::Bundled,
     }
-}
-
-fn with_base(active: &[String]) -> String {
-    let names: Vec<&str> = std::iter::once(env::BASE).chain(active.iter().map(String::as_str)).collect();
-    names.join(", ")
 }
 
 fn item(key: &str, label: &str) -> PickItem {
@@ -563,6 +950,25 @@ fn ask_name(initial: &str, own: Option<&str>, libraries: &[LibraryConfig]) -> Re
             None => return Ok(Some(value)),
         }
     }
+}
+
+/// An empty answer removes the URL.
+fn ask_url(initial: &str) -> Result<Option<String>, Error> {
+    let Some(url) = host::input("Documentation URL", Some(initial))? else { return Ok(None) };
+    let url = url.trim();
+    if !url.is_empty() && !url.starts_with("https://") && !url.starts_with("http://") {
+        return Err(Error::Invalid("The documentation URL must start with https:// or http://.".into()));
+    }
+    Ok(Some(url.to_owned()))
+}
+
+fn pick_url(urls: &[String]) -> Result<Option<usize>, Error> {
+    if urls.len() == 1 {
+        return Ok(Some(0));
+    }
+    let items: Vec<_> = urls.iter().map(|u| item(u, u)).collect();
+    let picked = host::pick("Documentation", &items)?;
+    Ok(urls.iter().position(|u| Some(u) == picked.as_ref()))
 }
 
 fn ask_source(project: Option<&Project>) -> Result<Option<String>, Error> {
@@ -608,25 +1014,13 @@ impl Plugin for Main {
     }
 
     fn run_command(&mut self, id: &str, ctx: &Invocation, arg: Option<&str>) -> Result<Option<String>, Error> {
-        let project = ctx.project();
-        let needed = || ctx.project().ok_or(Error::Failed("No project is open.".into()));
-        if let Some(project) = &project {
+        if let Some(project) = &ctx.project() {
             self.load_once(project);
         }
-        let done = match (id, arg) {
-            ("enable", _) => self.set_enabled(&needed()?, true),
-            ("disable", _) => self.set_enabled(&needed()?, false),
-            ("toggle-library", Some(name)) => self.toggle_library(&needed()?, name),
-            ("manage", _) => self.manage(&needed()?),
-            ("import-library", _) => self.import_library(project.as_ref()),
-            ("configure", _) => self.configure(project.as_ref()),
-            ("create-jsconfig", _) => self.create_jsconfig(&needed()?),
-            ("optimize-imports", _) => self.optimize_imports(ctx),
-            ("open-folder", Some(path)) => host::open_project(path, true),
-            ("show-permissions", _) => host::open_permissions(),
-            ("show-settings", _) => host::open_settings(None),
-            _ => Err(Error::NotFound(format!("command {id}"))),
-        };
+        let done = self.run(id, ctx, arg);
+        if let Some(project) = &ctx.project() {
+            self.watch(project);
+        }
         match done {
             Ok(()) | Err(Error::Cancelled) => Ok(None),
             // refused input, rather than a failure of the plugin
@@ -649,6 +1043,19 @@ impl Plugin for Main {
                         self.load_once(&project);
                     }
                 }
+                Event::Timer(id) if id == VERSIONS => {
+                    self.download_versions();
+                    recheck = true;
+                }
+                Event::WatchedFilesChanged(batch) => {
+                    let paths = || [&batch.created, &batch.modified, &batch.removed].into_iter().flatten().map(|p| slashes(p));
+                    for library in env::libraries() {
+                        if library.paths.iter().any(|p| paths().any(|c| is_inside(&c, p))) {
+                            self.forget(&library.name);
+                        }
+                    }
+                    self.load_all();
+                }
                 Event::FileOpened(_) | Event::EditorFocused(_) => recheck = true,
                 Event::DocumentChanged(change) => {
                     let root = change.project.clone().or_else(|| ctx.project()?.root().ok());
@@ -663,6 +1070,8 @@ impl Plugin for Main {
                 Event::ProjectClosed(root) => {
                     self.projects.remove(&slashes(root));
                     self.seen.remove(&slashes(root));
+                    self.manifests.remove(&slashes(root));
+                    self.watched.remove(&slashes(root));
                 }
                 Event::Other { kind, data } if kind == EventKind::FileClosed.name() => {
                     if let Ok(path) = serde_json::from_str::<String>(data)
@@ -691,7 +1100,7 @@ impl Plugin for Main {
                     && let Some(project) = host::project_of(&root)
                 {
                     if saved && state.config.typed {
-                        self.write_typings(&project, &root, state);
+                        let _ = self.write_typings(&project, &root, state);
                     }
                     let _ = project.refresh_line_markers(None);
                 }
@@ -704,11 +1113,39 @@ impl Plugin for Main {
         }
         if let Some(project) = &project {
             self.show_status(project);
+            self.watch(project);
         }
     }
 }
 
 impl Main {
+    fn run(&mut self, id: &str, ctx: &Invocation, arg: Option<&str>) -> Result<(), Error> {
+        let project = ctx.project();
+        let needed = || ctx.project().ok_or(Error::Failed("No project is open.".into()));
+        match (id, arg) {
+            ("enable", _) => self.set_enabled(&needed()?, true),
+            ("disable", _) => self.set_enabled(&needed()?, false),
+            ("toggle-library", Some(name)) => self.toggle(&needed()?, Some(name)),
+            ("toggle-base", _) => self.toggle(&needed()?, None),
+            ("manage", _) => self.manage(&needed()?, ctx),
+            ("import-library", _) => self.import_library(project.as_ref()),
+            ("configure", _) => self.configure(project.as_ref()),
+            ("change-version", name) => self.change_version(&needed()?, name),
+            ("set-up-clasp", _) => self.set_up_clasp(&needed()?),
+            ("retry-versions", _) => {
+                self.reported.clear();
+                request_versions();
+                Ok(())
+            }
+            ("create-jsconfig", _) => self.create_jsconfig(&needed()?),
+            ("optimize-imports", _) => self.optimize_imports(ctx),
+            ("open-folder", Some(path)) => host::open_project(path, true),
+            ("show-permissions", _) => host::open_permissions(),
+            ("show-settings", _) => host::open_settings(None),
+            _ => Err(Error::NotFound(format!("command {id}"))),
+        }
+    }
+
     /// The document as a file, and what its project knows. `None` while the environment is off.
     fn document(&self, doc: &Document) -> Option<(File, &State)> {
         let path = slashes(&doc.path);

@@ -30,9 +30,6 @@ struct Check<'a> {
 
 pub fn diagnostics(world: World<'_>) -> Vec<Diagnostic> {
     let mut c = Check { world, out: Vec::new() };
-    if world.is_library_source() {
-        return c.out;
-    }
     let t = &world.file.tree;
     let here = |id: Id| Def { file: world.file, id };
     for id in t.ids() {
@@ -44,6 +41,8 @@ pub fn diagnostics(world: World<'_>) -> Vec<Diagnostic> {
                         c.flattened(here(*arg), &p.ty);
                     } else if !p.rest {
                         c.value(here(*arg), &p.ty, ARGUMENT);
+                    } else if let Kind::Object(props) = t.kind(*arg) {
+                        c.properties(here(*arg), props, &p.ty, false);
                     }
                 }
             }
@@ -53,10 +52,29 @@ pub fn diagnostics(world: World<'_>) -> Vec<Diagnostic> {
                 }
             }
             Kind::Assign { plain: true, target, value } => {
-                let declared = world.file.local(*target).and_then(|b| t.parent(b));
-                let declared = declared.filter(|d| matches!(t.kind(*d), Kind::Declarator { .. }));
-                if let Some(ty) = declared.and_then(|d| world.written_type(here(d))) {
+                if let Some(ty) = world.target_type(here(*target)) {
                     c.value(here(*value), &ty, ASSIGNMENT);
+                }
+            }
+            // a pattern may have defaults of its own for what `= {}` leaves out
+            Kind::Param { target, default: Some(value), rest: false } if t.name(*target).is_some() => {
+                if let Some(ty) = world.parameter_type(here(id)) {
+                    c.value(here(*value), &ty, INITIALIZER);
+                }
+            }
+            Kind::Member { value: Some(value), method: false, .. } if !t.is_function(*value) => {
+                if let Some(ty) = world.written_type(here(id)) {
+                    c.value(here(*value), &ty, INITIALIZER);
+                }
+            }
+            // `function f({ mode = 'On' })`
+            Kind::PatternProp { key, value } => {
+                let Kind::WithDefault { default, .. } = t.kind(*value) else { continue };
+                let param = t.parent(id).and_then(|p| t.parent(p));
+                let ty = param.and_then(|p| world.parameter_type(here(p))).and_then(|ty| world.props(&ty));
+                let name = t.key_name(*key);
+                if let Some((_, ty)) = ty.iter().flat_map(|p| p.iter()).find(|(n, _)| Some(n) == name.as_ref()) {
+                    c.value(here(*default), ty, INITIALIZER);
                 }
             }
             Kind::Function { plain: true, kind, .. } if *kind != FnKind::Arrow || t.jsdoc_of(id).is_some() => {
@@ -93,23 +111,33 @@ impl<'a> Check<'a> {
             }
             Kind::Object(props) => {
                 let before = self.out.len();
-                self.properties(value, props, expected);
+                self.properties(value, props, expected, true);
                 // reported on the property
                 if self.out.len() > before {
                     return;
                 }
             }
+            Kind::Array(items) => {
+                let types: Vec<_> = expected.members().iter().filter_map(|m| self.world.array_item(m)).collect();
+                for item in items {
+                    if let (Kind::Object(props), [ty]) = (value.tree().kind(*item), &types[..]) {
+                        self.properties(value.at(*item), props, ty, true);
+                    }
+                }
+            }
             _ => {}
         }
         let actual = self.world.infer(value, 0);
-        if !self.world.fits(&actual, expected, 0) {
-            let message =
-                format!("{} {} is not assignable to {} {}", labels.value, actual.text(), labels.target, expected.text());
+        let is_null = matches!(value.kind(), Kind::Null) && !expected.takes_null();
+        if is_null || !self.world.fits(&actual, expected, 0) {
+            let (actual, expected) = (shown(value, &actual), expected.text());
+            let message = format!("{} {actual} is not assignable to {} {expected}", labels.value, labels.target);
             self.report(value, ENUM, message);
         }
     }
 
-    fn properties(&mut self, literal: Def<'a>, props: &[Id], expected: &Ty<'a>) {
+    /// Checks the values of keys; those of keys without an enum only with `plain`.
+    fn properties(&mut self, literal: Def<'a>, props: &[Id], expected: &Ty<'a>, plain: bool) {
         let objects: Vec<_> = expected.members().iter().filter_map(|m| self.world.props(m)).collect();
         // with several candidates the right one depends on the other keys
         let [known] = &objects[..] else { return };
@@ -124,14 +152,16 @@ impl<'a> Check<'a> {
                 Kind::Str(_)
                     | Kind::Num(_)
                     | Kind::Bool
+                    | Kind::Null
                     | Kind::Template { .. }
                     | Kind::Ident(_)
                     | Kind::Dot { .. }
-                    | Kind::Object(_)
                     | Kind::Call { is_new: true, .. }
             );
-            if simple || ty.has_enum() {
+            if plain && simple || ty.has_enum() {
                 self.part(value, ty, PROPERTY);
+            } else if let Kind::Object(props) = value.kind() {
+                self.properties(value, props, ty, plain);
             }
         }
     }
@@ -146,11 +176,21 @@ impl<'a> Check<'a> {
             let message = format!("Unknown key '{key}' in an object for parameter type {}", item.text());
             self.report(*node, FLATTENED, message);
         }
-        let actual = self.world.infer(argument, 0);
-        if unknown.is_empty() && !self.world.fits_flattened(&actual, item, 0) {
+        let actual = match argument.kind() {
+            // the strings themselves, which `infer` makes a plain `string`
+            Kind::Array(items) if items.iter().all(|i| matches!(argument.tree().kind(*i), Kind::Str(_))) => {
+                Ty::Array(Box::new(match items[..] {
+                    [] => Ty::Unknown,
+                    _ => union(items.iter().map(|i| self.world.infer(argument.at(*i), 0))),
+                }))
+            }
+            _ => self.world.infer(argument, 0),
+        };
+        let is_null = matches!(argument.kind(), Kind::Null) && !item.takes_null();
+        if unknown.is_empty() && (is_null || !self.world.fits_flattened(&actual, item, 0)) {
             let expected = union([item.clone(), Ty::Array(Box::new(item.clone()))]);
-            let message =
-                format!("Argument type {} is not assignable to parameter type {}", actual.text(), expected.text());
+            let (actual, expected) = (shown(argument, &actual), expected.text());
+            let message = format!("Argument type {actual} is not assignable to parameter type {expected}");
             self.report(argument, FLATTENED, message);
         }
     }
@@ -174,17 +214,18 @@ impl<'a> Check<'a> {
             }
             Kind::Object(props) => {
                 let objects = self.world.object_types(ty);
-                if objects.iter().any(Ty::is_unknown) {
+                // a string has an indexer, which allows any key; the members of a class aren't known here
+                if objects.iter().any(|o| matches!(o, Ty::Unknown | Ty::Str | Ty::Lit(_) | Ty::Class(..))) {
                     return;
                 }
                 let records: Vec<_> = objects.iter().filter_map(|o| self.world.props(o)).collect();
-                if records.is_empty() {
+                if records.is_empty() || records.iter().any(|r| r.is_empty()) {
                     return;
                 }
                 for prop in props {
                     let Kind::Prop { key, value: inner, computed: false, .. } = t.kind(*prop) else { continue };
                     let Some(name) = t.key_name(*key) else { continue };
-                    let types: Vec<_> = records.iter().flatten().filter(|(n, _)| *n == name).collect();
+                    let types: Vec<_> = records.iter().flat_map(|r| r.iter()).filter(|(n, _)| *n == name).collect();
                     match types[..] {
                         [] => out.push((value.at(*key), name)),
                         [(_, ty)] => self.unknown_keys(value.at(*inner), ty, out),
@@ -194,6 +235,20 @@ impl<'a> Check<'a> {
             }
             _ => {}
         }
+    }
+}
+
+/// The type of a value as WebStorm writes it: `[{a: string}]` for an array with objects.
+fn shown<'a>(value: Def<'a>, ty: &Ty<'a>) -> String {
+    let t = value.tree();
+    match (value.kind(), ty) {
+        (Kind::Null, _) => "null".into(),
+        (Kind::Paren(inner), _) => shown(value.at(*inner), ty),
+        (Kind::Array(items), Ty::Array(item)) if items.iter().any(|i| matches!(t.kind(*i), Kind::Object(_))) => {
+            // without spreads each item has its own type, but only their union is at hand
+            format!("[{}]", item.members().iter().map(|m| m.shown().text()).collect::<Vec<_>>().join(", "))
+        }
+        _ => ty.shown().text(),
     }
 }
 
@@ -221,15 +276,20 @@ impl<'a> World<'a> {
             Kind::Prop { key, value: v, .. } if *v == value.id => {
                 let name = t.key_name(*key)?;
                 let (object, flattened) = self.expected(parent.at(t.parent(parent.id)?))?;
-                let types = self.object_types(&object).into_iter().filter_map(|o| self.props(&o)).flatten();
-                let types: Vec<_> = types.filter(|(n, _)| *n == name).map(|(_, ty)| ty).collect();
+                let records: Vec<_> = self.object_types(&object).iter().filter_map(|o| self.props(o)).collect();
+                let members = records.iter().flat_map(|r| r.iter());
+                let types: Vec<_> = members.filter(|(n, _)| *n == name).map(|(_, ty)| ty.clone()).collect();
                 (!types.is_empty()).then(|| (union(types), flattened))
             }
             Kind::Call { args, .. } => {
                 let p = self.parameter(parent, args.iter().position(|a| *a == value.id)?)?;
                 Some((p.ty, p.flattened))
             }
-            Kind::Declarator { .. } => Some((self.written_type(parent)?, false)),
+            Kind::Declarator { .. } | Kind::Member { method: false, .. } => Some((self.written_type(parent)?, false)),
+            Kind::Param { rest: false, .. } => Some((self.parameter_type(parent)?, false)),
+            Kind::Assign { plain: true, target, value: v } if *v == value.id => {
+                Some((self.target_type(parent.at(*target))?, false))
+            }
             Kind::Return(_) => self.expected_return(value.at(t.enclosing_function(value.id)?)),
             Kind::Function { expression_body: true, .. } => self.expected_return(parent),
             _ => None,
