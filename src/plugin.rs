@@ -1257,12 +1257,13 @@ impl LanguageFeatures for Main {
         let mut out = Vec::new();
         for hint in hints::find(state.world(&file)) {
             let range = file.range(hint.offset, hint.offset);
-            out.extend(hint.labels.into_iter().map(|title| CodeLens {
+            // One lens: the editor sorts those of a line by title, which puts the sheet first.
+            out.push(CodeLens {
                 range,
-                title,
+                title: hint.labels.join("\u{2003}"),
                 command: "show-settings".into(),
                 argument: None,
-            }));
+            });
         }
         out
     }

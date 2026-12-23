@@ -173,7 +173,8 @@ fn providers_answer_for_the_document() {
 
     open(&mut main, &host, "Hint.js", "function run() {\n  createRequest('Report', 'JAN')\n}");
     let lenses = main.code_lenses(&host.provider_document().unwrap());
-    assert!(!lenses.is_empty() && lenses.iter().all(|l| l.range.start.line == 0), "{lenses:?}");
+    let shown: Vec<_> = lenses.iter().map(|l| (l.range.start.line, l.title.as_str())).collect();
+    assert_eq!(shown, [(0, "Spreadsheet: Report\u{2003}Sheet: JAN")]);
 }
 
 #[test]
