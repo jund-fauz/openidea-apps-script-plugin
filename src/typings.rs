@@ -193,7 +193,7 @@ fn enum_names(world: World<'_>, file: &File, ty: &TypeExpr, in_union: bool, out:
                 out.insert(name.clone(), value);
             }
         }
-        TypeExpr::Name(_, args) => each(args, false),
+        TypeExpr::Name(_, args) | TypeExpr::Other(args) => each(args, false),
         TypeExpr::Union(members) => each(members, true),
         TypeExpr::Array(item) => each(std::slice::from_ref(item), false),
         TypeExpr::Object(props) => props.iter().for_each(|(_, t)| enum_names(world, file, t, false, out)),
@@ -205,7 +205,7 @@ fn enum_names(world: World<'_>, file: &File, ty: &TypeExpr, in_union: bool, out:
 fn text(ty: &TypeExpr) -> String {
     let list = |types: &[TypeExpr], separator: &str| types.iter().map(text).collect::<Vec<_>>().join(separator);
     match ty {
-        TypeExpr::Unknown => "any".into(),
+        TypeExpr::Unknown | TypeExpr::Other(_) => "any".into(),
         TypeExpr::Number => "number".into(),
         TypeExpr::Text(s) => json!(s).to_string(),
         TypeExpr::Array(item) => format!("({})[]", text(item)),
