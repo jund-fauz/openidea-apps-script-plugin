@@ -163,6 +163,10 @@ hr {
   grid-column: 2;
 }
 
+.wide > input {
+  flex: 1;
+}
+
 .command input {
   width: 28em;
   font-family: var(--openidea-font-mono, monospace);
