@@ -20,6 +20,29 @@ const MAX_SHOWN: usize = 3;
 pub struct Hint {
     pub offset: u32,
     pub labels: Vec<String>,
+    /// The spreadsheets and sheets of each call, uncut.
+    pub targets: Vec<(String, String)>,
+}
+
+/// The place of a line of `old` in `new`, unless the line was changed.
+pub fn moved_line(old: &str, new: &str, line: u32) -> Option<u32> {
+    let line = line as usize;
+    let (old, new): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
+    let same = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    if line < same {
+        return Some(line as u32);
+    }
+    let rest = old.len().min(new.len()) - same;
+    let same_end = old.iter().rev().zip(new.iter().rev()).take(rest).take_while(|(a, b)| a == b).count();
+    let from_end = old.len().checked_sub(line)?;
+    (from_end <= same_end).then(|| (new.len() - from_end) as u32)
+}
+
+struct Found {
+    function: Id,
+    spreadsheets: Vec<String>,
+    sheets: Vec<String>,
+    targets: Vec<(String, String)>,
 }
 
 #[derive(Clone)]
@@ -41,8 +64,7 @@ pub fn find(world: World<'_>) -> Vec<Hint> {
     // in source order, the outer one of nested calls first
     calls.sort_by_key(|c| (t.node(*c).start, std::cmp::Reverse(t.node(*c).end)));
     let targets = Targets { world, calls };
-    // by function: spreadsheets, sheets
-    let mut found: Vec<(Id, Vec<String>, Vec<String>)> = Vec::new();
+    let mut found: Vec<Found> = Vec::new();
     for &call in &targets.calls {
         let Kind::Call { args, .. } = t.kind(call) else { continue };
         if t.callee_name(call) != Some(CREATE_REQUEST) || args.iter().any(|a| matches!(t.kind(*a), Kind::Spread(_))) {
@@ -55,16 +77,21 @@ pub fn find(world: World<'_>) -> Vec<Hint> {
         let arg = |i: usize| args.get(i).map(|id| Def { file: world.file, id: *id });
         let spreadsheets = targets.spreadsheets(arg(0));
         let sheets = targets.sheets(arg(1), arg(2));
-        let at = found.iter().position(|(f, ..)| *f == function).unwrap_or_else(|| {
-            found.push((function, Vec::new(), Vec::new()));
+        let at = found.iter().position(|f| f.function == function).unwrap_or_else(|| {
+            found.push(Found { function, spreadsheets: Vec::new(), sheets: Vec::new(), targets: Vec::new() });
             found.len() - 1
         });
-        spreadsheets.into_iter().for_each(|s| push_new(&mut found[at].1, s));
-        sheets.into_iter().for_each(|s| push_new(&mut found[at].2, s));
+        let found = &mut found[at];
+        let target = (spreadsheets.join(" | "), sheets.join(" | "));
+        if target != Default::default() && !found.targets.contains(&target) {
+            found.targets.push(target);
+        }
+        spreadsheets.into_iter().for_each(|s| push_new(&mut found.spreadsheets, s));
+        sheets.into_iter().for_each(|s| push_new(&mut found.sheets, s));
     }
     found
         .into_iter()
-        .filter_map(|(function, spreadsheets, sheets)| {
+        .filter_map(|Found { function, spreadsheets, sheets, targets }| {
             let labels: Vec<String> = [label("Spreadsheet: ", &spreadsheets, ", "), label("Sheet: ", &sheets, " | ")]
                 .into_iter()
                 .flatten()
@@ -73,7 +100,7 @@ pub fn find(world: World<'_>) -> Vec<Hint> {
                 Kind::Function { name: Some(_), .. } => function,
                 _ => name_node(t, function)?,
             };
-            (!labels.is_empty()).then(|| Hint { offset: t.node(anchor).start, labels })
+            (!labels.is_empty()).then(|| Hint { offset: t.node(anchor).start, labels, targets })
         })
         .collect()
 }

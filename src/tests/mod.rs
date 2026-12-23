@@ -9,6 +9,7 @@ mod checks;
 mod completion;
 mod hints;
 mod imports;
+mod insight;
 mod plugin;
 mod speed;
 mod typecheck;

@@ -3,7 +3,12 @@
     "type-check": {
       "type": "string",
       "enum": ["off", "on", "strict"],
-      "title": "Check types with the TypeScript compiler: off, on, or strict (also reports missing types and possible null)",
+      "enumOptions": [
+        { "value": "off", "label": "Off" },
+        { "value": "on", "label": "On" },
+        { "value": "strict", "label": "Strict (every parameter needs a type, null and undefined are checked)" }
+      ],
+      "title": "Check types with the TypeScript compiler",
       "default": "on"
     },
     "missing-library-import": {

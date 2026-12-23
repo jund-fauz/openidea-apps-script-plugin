@@ -1,4 +1,5 @@
 use openidea_plugin::mock::MockHost;
+use openidea_plugin::hover::HoverProvider;
 use openidea_plugin::providers::Providers;
 use openidea_plugin::language_features::LanguageFeatures;
 use openidea_plugin::ProcessOutput;
@@ -13,10 +14,10 @@ const CAPABILITIES: [&str; 9] = [
     "project.structure",
 ];
 const TYPES: &str = "node_modules/@types/google-apps-script";
-const COMMANDS: [&str; 14] = [
+const COMMANDS: [&str; 15] = [
     "enable", "disable", "manage", "import-library", "configure", "optimize-imports",
     "toggle-library", "open-folder", "show-permissions", "show-settings",
-    "change-version", "set-up-clasp", "toggle-base", "retry-versions",
+    "change-version", "set-up-clasp", "toggle-base", "retry-versions", "show-targets",
 ];
 
 fn host_with(capabilities: &[&str]) -> MockHost {
@@ -70,6 +71,21 @@ fn open(main: &mut Main, host: &MockHost, name: &str, text: &str) -> String {
     path
 }
 
+/// The id of the status item that is shown: there is one for each state.
+fn shown_status(host: &MockHost) -> String {
+    let ids: Vec<_> = host.status_items().into_keys().collect();
+    assert_eq!(ids.len(), 1, "{ids:?}");
+    ids[0].clone()
+}
+
+fn status(host: &MockHost) -> openidea_plugin::StatusItem {
+    host.status_items()[&shown_status(host)].clone()
+}
+
+fn menu(host: &MockHost) -> Vec<StatusMenuEntry> {
+    host.status_menu(&shown_status(host))
+}
+
 fn titles(host: &MockHost) -> Vec<(NotificationLevel, String, String)> {
     let plain = host.notifications().into_iter();
     let actions = host.notifications_with_actions().into_iter().map(|n| n.notification);
@@ -93,11 +109,10 @@ fn the_environment_is_toggled_per_project() {
     let host = host();
     let mut main = enabled(&host);
     assert!(said(&host, "Apps Script Environment Enabled", "Active libraries: @types/google-apps-script (from node_modules), MASTER"));
-    let status = |h: &MockHost| h.status_items()["environment"].clone();
-    assert_eq!(status(&host).text, "GAS: ON (2)");
+        assert_eq!(status(&host).text, "GAS: ON (2)");
     assert!(status(&host).tooltip.unwrap().contains("Active: @types/google-apps-script (from node_modules), MASTER"));
     assert_eq!(host.context_keys()["enabled"], ContextValue::Flag(true));
-    let menu = host.status_menu("environment");
+    let menu = menu(&host);
     assert!(menu.iter().any(|e| matches!(e, StatusMenuEntry::Action { label, argument: Some(a), .. }
         if label == "✓ MASTER [auto]" && a == "MASTER")));
 
@@ -172,6 +187,7 @@ fn providers_answer_for_the_document() {
     let titles: Vec<_> = actions.iter().map(|a| (a.title.as_str(), a.kind.as_deref().unwrap())).collect();
     assert_eq!(titles, [
         ("Import 'response' from MASTER", "quickfix"),
+        ("Add all missing imports", "source.fixAll"),
         ("Optimize Apps Script imports", "source.organizeImports"),
     ]);
     assert_eq!(actions[0].edits[0].0, doc.path);
@@ -234,12 +250,12 @@ fn libraries_are_renamed_and_removed_everywhere() {
         host.answer_next_prompt(Some(&[answer]));
     }
     run(&mut main, &host, "configure", None);
-    assert!(host.status_items()["environment"].tooltip.as_ref().unwrap().contains("Active: @types/google-apps-script (from node_modules), MAIN"));
+    assert!(status(&host).tooltip.as_ref().unwrap().contains("Active: @types/google-apps-script (from node_modules), MAIN"));
     for answer in ["MAIN", "remove", "true"] {
         host.answer_next_prompt(Some(&[answer]));
     }
     run(&mut main, &host, "configure", None);
-    assert_eq!(host.status_items()["environment"].text, "GAS: ON");
+    assert_eq!(status(&host).text, "GAS: ON");
     assert_eq!(host.storage()["libraries"], "[]");
 }
 
@@ -364,10 +380,10 @@ fn a_refusal_is_shown() {
 fn the_types_and_each_library_are_switched_on_their_own() {
     let host = host();
     let mut main = enabled(&host);
-    let text = |h: &MockHost| h.status_items()["environment"].text.clone();
+    let text = |h: &MockHost| status(h).text.clone();
     run(&mut main, &host, "toggle-base", None);
     assert_eq!(text(&host), "GAS: ON");
-    assert!(host.status_items()["environment"].tooltip.as_ref().unwrap().ends_with("Active: MASTER"));
+    assert!(status(&host).tooltip.as_ref().unwrap().ends_with("Active: MASTER"));
     let files = host.script_libraries().unwrap().files;
     assert!(!files.iter().any(|f| f.contains("google-apps-script")), "{files:?}");
     // the environment is off once nothing of it is on
@@ -443,7 +459,7 @@ fn download(main: &mut Main, host: &MockHost) {
 }
 
 fn menu_has(host: &MockHost, text: &str) -> bool {
-    host.status_menu("environment").iter().any(|e| matches!(e, StatusMenuEntry::Action { label, .. } if label.contains(text)))
+    menu(host).iter().any(|e| matches!(e, StatusMenuEntry::Action { label, .. } if label.contains(text)))
 }
 
 #[test]
@@ -455,7 +471,7 @@ fn a_library_uses_the_version_of_the_manifest() {
     assert!(menu_has(&host, "MASTER (v57, not loaded) [auto]"));
     download(&mut main, &host);
     assert!(menu_has(&host, "✓ MASTER (v57) [auto]"));
-    assert!(host.status_items()["environment"].tooltip.as_ref().unwrap().contains("MASTER v57"));
+    assert!(status(&host).tooltip.as_ref().unwrap().contains("MASTER v57"));
     let path = open(&mut main, &host, "Kode.js", "only57()\nresponse()");
     let found: Vec<_> = host.diagnostics()[&path].iter().map(|d| d.message.clone()).collect();
     assert_eq!(found, ["Function 'only57' is not imported from library MASTER"]);
@@ -658,7 +674,7 @@ fn one_item_is_switched_on_while_the_environment_is_off() {
     // the other one is known, but off
     assert!(menu_has(&host, "    OTHER (v3, not loaded) [auto]"));
     run(&mut main, &host, "toggle-library", Some("MASTER"));
-    assert_eq!(host.status_items()["environment"].text, "GAS: OFF");
+    assert_eq!(status(&host).text, "GAS: OFF");
     run(&mut main, &host, "toggle-base", None);
     assert_eq!(active(&host), "@types/google-apps-script (from node_modules)");
 }
@@ -709,7 +725,7 @@ fn change_manifest(main: &mut Main, host: &MockHost, text: &str) {
 }
 
 fn active(host: &MockHost) -> String {
-    let tooltip = host.status_items()["environment"].tooltip.clone().unwrap();
+    let tooltip = status(host).tooltip.unwrap();
     tooltip.split_once("Active: ").map(|(_, names)| names.to_owned()).unwrap_or_default()
 }
 
@@ -840,7 +856,224 @@ fn a_refusal_to_run_node_is_said_once() {
     event(&mut main, &host, Event::Timer("types".into()));
     open(&mut main, &host, "Other.js", "missing()");
     event(&mut main, &host, Event::Timer("types".into()));
-    let told = host.notifications().iter().filter(|n| n.title == "Apps Script types are not checked").count();
+    let told = titles(&host).iter().filter(|(_, title, _)| title == "Apps Script types are not checked").count();
     assert_eq!(told, 1);
     assert!(said(&host, "Apps Script types are not checked", "not allowed to run Node.js"));
+}
+
+// Problems, hints and several windows
+
+fn edited(main: &mut Main, host: &MockHost, path: &str, text: &str) {
+    host.open_editor(path, "javascript", text, &[]);
+    let data = format!(r#"{{"project":"{ROOT}","path":"{path}","baseVersion":1,"version":2,"changes":[]}}"#);
+    event(main, host, Event::from_other("document-changed".into(), data));
+}
+
+fn closed(main: &mut Main, host: &MockHost, path: &str) {
+    // the mock has one editor
+    host.open_editor("/elsewhere.txt", "text", "", &[]);
+    event(main, host, Event::Other { kind: "file-closed".into(), data: format!("{path:?}") });
+}
+
+const RESPONSE: &str = "Function 'response' is not imported from library MASTER";
+
+#[test]
+fn files_that_are_not_open_have_problems_too() {
+    let host = host();
+    let (one, two) = (format!("{ROOT}/One.js"), format!("{ROOT}/Two.js"));
+    host.add_file(&one, "response(1)");
+    host.add_file(&two, "function own() {}");
+    let mut main = enabled(&host);
+    assert!(host.timers().contains_key("problems"));
+    event(&mut main, &host, Event::Timer("problems".into()));
+    assert_eq!(messages(&host, &one), [RESPONSE]);
+
+    // what another file declares counts
+    edited(&mut main, &host, &two, "function response() {}");
+    event(&mut main, &host, Event::Timer("problems".into()));
+    assert!(messages(&host, &one).is_empty());
+
+    // closed without saving, it declares nothing
+    closed(&mut main, &host, &two);
+    event(&mut main, &host, Event::Timer("problems".into()));
+    assert_eq!(messages(&host, &one), [RESPONSE]);
+
+    run(&mut main, &host, "disable", None);
+    assert!(host.diagnostics().is_empty());
+}
+
+#[test]
+fn a_closed_file_keeps_its_problems_and_a_deleted_one_does_not() {
+    let host = host();
+    let mut main = enabled(&host);
+    let path = format!("{ROOT}/Kode.js");
+    host.add_file(&path, "response(1)");
+    open(&mut main, &host, "Kode.js", "response(1)");
+    change(&mut main, &host, "created", &path);
+    closed(&mut main, &host, &path);
+    assert_eq!(messages(&host, &path), [RESPONSE]);
+
+    // the mock can't delete a file, but one that only the editor had is gone when it is closed
+    let gone = open(&mut main, &host, "Gone.js", "response(1)");
+    edited(&mut main, &host, &gone, "response(1)");
+    assert_eq!(messages(&host, &gone), [RESPONSE]);
+    closed(&mut main, &host, &gone);
+    assert!(messages(&host, &gone).is_empty());
+}
+
+fn change(main: &mut Main, host: &MockHost, kind: &str, path: &str) {
+    let list = |k: &str| if k == kind { format!("[{path:?}]") } else { "[]".into() };
+    let (created, modified, removed) = (list("created"), list("modified"), list("removed"));
+    let data = format!(r#"{{"project":"{ROOT}","created":{created},"modified":{modified},"removed":{removed}}}"#);
+    event(main, host, Event::from_other("files-changed".into(), data));
+}
+
+#[test]
+fn a_syntax_error_keeps_the_hints_and_problems() {
+    let host = host();
+    let mut main = enabled(&host);
+    let text = "response(1)\nfunction run() {\n  createRequest('Report', 'JAN')\n}";
+    let path = open(&mut main, &host, "Kode.js", text);
+    let lenses = |main: &mut Main| -> Vec<(u32, String)> {
+        let lenses = main.code_lenses(&host.provider_document().unwrap());
+        lenses.into_iter().map(|l| (l.range.start.line, l.title)).collect()
+    };
+    let title = "Spreadsheet: Report\u{2003}Sheet: JAN".to_owned();
+    assert_eq!(lenses(&mut main), [(1, title.clone())]);
+    edited(&mut main, &host, &path, &format!("response(1)\nif (\n{}", &text[12..]));
+    assert_eq!(messages(&host, &path), [RESPONSE]);
+    assert_eq!(lenses(&mut main), [(2, title)]);
+    // also when everything is read again
+    change_manifest(&mut main, &host, "{}");
+    event(&mut main, &host, Event::Timer("problems".into()));
+    assert_eq!(messages(&host, &path), [RESPONSE]);
+    edited(&mut main, &host, &path, "let own");
+    assert!(messages(&host, &path).is_empty());
+    assert!(lenses(&mut main).is_empty());
+}
+
+#[test]
+fn a_hint_lists_all_its_targets() {
+    let host = host();
+    let mut main = enabled(&host);
+    let path = open(&mut main, &host, "Kode.js", "\nfunction run() {\n  createRequest('Report', 'JAN')\n  createRequest('Other')\n}");
+    let lens = main.code_lenses(&host.provider_document().unwrap()).remove(0);
+    // the mock keeps what was chosen, not what was offered
+    host.answer_next_prompt(Some(&["1"]));
+    run(&mut main, &host, &lens.command, lens.argument.as_deref());
+    let shown = host.pick_at_calls().remove(0);
+    assert_eq!((shown.title.as_str(), shown.path, shown.line), ("Spreadsheets and Sheets", path, 1));
+    assert_eq!(shown.keys, ["1"]);
+}
+
+#[test]
+fn problems_are_suppressed_by_comments() {
+    let host = host();
+    let mut main = enabled(&host);
+    let path = open(&mut main, &host, "Kode.js", "// noinspection AppsScriptMissingLibraryImport\nresponse(1)\nresponse(2)");
+    let lines: Vec<_> = host.diagnostics()[&path].iter().map(|d| d.range.start.line).collect();
+    assert_eq!(lines, [2]);
+}
+
+#[test]
+fn only_missing_names_have_a_hover() {
+    let host = host();
+    let mut main = enabled(&host);
+    open(&mut main, &host, "Kode.js", "const { Box } = MASTER\nresponse(Box, own)");
+    let doc = host.provider_document().unwrap();
+    let mut at = |character| main.hover(&doc, Position { line: 1, character });
+    assert!(at(3).unwrap().markdown.contains("function response(body)"));
+    assert_eq!(at(10), None);
+    assert_eq!(at(15), None);
+}
+
+#[test]
+fn several_missing_names_are_fixed_together() {
+    let host = host();
+    let mut main = enabled(&host);
+    open(&mut main, &host, "Kode.js", "response(Box)");
+    let actions = main.code_actions(&host.provider_document().unwrap(), Range::default());
+    let all: Vec<_> = actions.iter().filter(|a| a.title == "Add all missing imports").collect();
+    assert_eq!(all.iter().map(|a| (a.kind.as_deref().unwrap(), a.preferred)).collect::<Vec<_>>(), [("quickfix", false), ("source.fixAll", true)]);
+    assert_eq!(all[0].edits[0].1[0].text, "const { response, Box } = MASTER\n\n");
+}
+
+#[test]
+fn the_menu_fits_what_the_host_takes() {
+    let host = host();
+    let names = |n: usize| (0..n).map(|i| format!(r#"{{"name":"L{i}"}}"#)).collect::<Vec<_>>().join(",");
+    configured(&format!("[{}]", names(30)));
+    let mut main = Main::default();
+    run(&mut main, &host, "enable", None);
+    assert!(menu_has(&host, "L29 [auto]"));
+    assert!(matches!(&menu(&host)[0], StatusMenuEntry::Header(title) if title == "Apps Script Environment"));
+    configured(&format!("[{}]", names(100)));
+    run(&mut main, &host, "enable", None);
+    assert_eq!(menu(&host).len(), 64);
+    assert!(menu_has(&host, "More...") && menu_has(&host, "Configure Apps Script Environment..."));
+}
+
+#[test]
+fn each_state_has_its_own_status_item() {
+    let host = host();
+    let mut main = enabled(&host);
+    assert_eq!(shown_status(&host), "environment");
+    run(&mut main, &host, "disable", None);
+    assert_eq!(shown_status(&host), "environment-off");
+    assert_eq!(status(&host).text, "GAS: OFF");
+}
+
+#[test]
+fn change_version_is_only_offered_for_a_manifest_with_libraries() {
+    let host = host();
+    let mut main = enabled(&host);
+    assert_eq!(host.context_keys()["versions"], ContextValue::Flag(false));
+    with_clasp(&host);
+    change_manifest(&mut main, &host, MANIFEST);
+    assert_eq!(host.context_keys()["versions"], ContextValue::Flag(true));
+}
+
+#[test]
+fn two_projects_are_kept_apart() {
+    const SECOND: &str = "/work/second";
+    let host = host();
+    with_clasp(&host);
+    host.add_project(SECOND);
+    host.add_file(&format!("{SECOND}/Kode.js"), "only57()");
+    let mut main = Main::default();
+    run(&mut main, &host, "enable", None);
+    host.set_project_root(Some(SECOND));
+    host.add_project(ROOT);
+    run(&mut main, &host, "enable", None);
+    with_broken_clasp(&host);
+
+    // the timer of the second window downloads for both, and each project hears of its own failure
+    download(&mut main, &host);
+    let told: Vec<_> = host.project_notifications().into_iter().map(|(root, _)| root).collect();
+    assert_eq!(told, [ROOT, SECOND]);
+
+    with_clasp(&host);
+    run(&mut main, &host, "retry-versions", None);
+    // the first window asks for its status until the download is there
+    host.set_project_root(Some(ROOT));
+    event(&mut main, &host, Event::EditorFocused(None));
+    let timer = host.timers().into_keys().find(|id| id.starts_with("status.")).unwrap();
+    assert!(menu_has(&host, "MASTER (v57, not loaded)"));
+    host.set_project_root(Some(SECOND));
+    download(&mut main, &host);
+    host.set_project_root(Some(ROOT));
+    event(&mut main, &host, Event::Timer(timer));
+    assert!(menu_has(&host, "MASTER (v57)"));
+
+    // problems of the other project need no window of it
+    event(&mut main, &host, Event::Timer("problems".into()));
+    assert_eq!(messages(&host, &format!("{SECOND}/Kode.js")), ["Function 'only57' is not imported from library MASTER"]);
+
+    // off in one is off in one
+    run(&mut main, &host, "disable", None);
+    assert_eq!(status(&host).text, "GAS: OFF");
+    host.set_project_root(Some(SECOND));
+    event(&mut main, &host, Event::EditorFocused(None));
+    assert_eq!(status(&host).text, "GAS: ON (2)");
+    assert_eq!(messages(&host, &format!("{SECOND}/Kode.js")).len(), 1);
 }

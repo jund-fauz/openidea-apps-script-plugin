@@ -2,11 +2,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
+use openidea_plugin::hover::{Hover, HoverProvider};
 use openidea_plugin::language_features::{CodeLens, LanguageFeatures};
 use openidea_plugin::providers::{CodeAction, CompletionList, Document, Providers};
 use openidea_plugin::{
-    Context, Error, Event, EventKind, FileDialog, Invocation, Location, NotificationAction, NotificationLevel, PickItem, Plugin,
+    Context, Diagnostic, Error, Event, EventKind, FileDialog, Invocation, Location, NotificationAction, NotificationLevel, PickItem, Plugin,
     Position, Project, Range, ScriptLibraries, StatusItem, StatusMenuEntry, SubscriptionOptions, TextEdit, host, register_plugin, text,
 };
 
@@ -15,17 +17,27 @@ use crate::model::{Edit, File, Library, World};
 use crate::typecheck::{self, Checker, Mode};
 use crate::typings;
 use crate::versions::{self, Dependency, Problem};
-use crate::{checks, completion, hints, imports};
+use crate::{checks, completion, hints, hover, imports, suppress};
 
+/// The status items while the environment is on and off. An item's icon can't change, so there are
+/// two, of which one is hidden.
 const STATUS: &str = "environment";
+const STATUS_OFF: &str = "environment-off";
+/// A status item menu has at most 64 entries.
+const MAX_MENU: usize = 64;
 const START: &str = "start";
 const VERSIONS: &str = "versions";
 const TYPES: &str = "types";
+const PROBLEMS: &str = "problems";
+/// With the project's key: shows the status in a window whose libraries another one downloads.
+const STATUS_TIMER: &str = "status.";
 /// The host refuses shorter timers.
 const START_DELAY_MS: u32 = 250;
 const TYPE_DELAY_MS: u32 = 300;
-/// A status item menu has at most 64 entries, and a library can have two.
-const MAX_MENU_LIBRARIES: usize = 25;
+const PROBLEMS_DELAY_MS: u32 = 1000;
+const STATUS_DELAY_MS: u32 = 1000;
+/// How long files are checked at a time: meanwhile completion has to wait.
+const PROBLEMS_SLICE: Duration = Duration::from_millis(40);
 /// The host watches at most 32 paths.
 const MAX_WATCHED: usize = 32;
 /// The host runs at most 8 processes of a plugin.
@@ -44,6 +56,8 @@ struct State {
     config: ProjectConfig,
     /// The project's scripts by path, without library sources.
     files: BTreeMap<String, Rc<File>>,
+    /// Those of them that don't parse now: `files` has what they were before.
+    broken: BTreeSet<String>,
     libraries: Vec<Rc<Library>>,
     types: Vec<Rc<File>>,
     /// The project's own `.d.ts` files.
@@ -72,6 +86,21 @@ pub struct Main {
     watched: BTreeMap<String, BTreeSet<String>>,
     /// The type checkers of the projects, by root.
     checkers: BTreeMap<String, Checker>,
+    /// The files that are open in any window.
+    open: BTreeSet<String>,
+    /// Files whose problems are still to be found, by project.
+    unchecked: BTreeMap<String, BTreeSet<String>>,
+    /// The files whose problems were published, by project, and whether there were any.
+    published: BTreeMap<String, BTreeMap<String, bool>>,
+    /// The hints of open files, and the text they are for.
+    hints: BTreeMap<String, (String, Vec<ShownHint>)>,
+}
+
+#[derive(Clone)]
+struct ShownHint {
+    range: Range,
+    title: String,
+    targets: Vec<(String, String)>,
 }
 
 /// A `jsconfig.json` or `tsconfig.json` in the project, which the IDE uses instead of the plugin's
@@ -119,6 +148,12 @@ fn warn(title: &str, body: &str, actions: &[NotificationAction]) {
 fn warn_in(project: &Project, title: &str, body: &str, actions: &[NotificationAction]) {
     if project.notify(NotificationLevel::Warning, title, body, actions).is_err() {
         warn(title, body, actions);
+    }
+}
+
+fn info_in(project: &Project, title: &str, body: &str) {
+    if project.notify(NotificationLevel::Info, title, body, &[]).is_err() {
+        info(title, body);
     }
 }
 
@@ -233,8 +268,8 @@ impl Main {
         }
         if !config.enabled {
             self.checkers.remove(&root);
-            if self.projects.remove(&root).is_some() {
-                clear_problems(&root);
+            if let Some(state) = self.projects.remove(&root) {
+                self.clear_problems(&root, state.files.into_keys().collect());
             }
             return disconnect(project, &root);
         }
@@ -260,19 +295,24 @@ impl Main {
             env::save_project(&root, &config)?;
         }
         let is_library = |path: &str| active.iter().any(|l| l.paths.iter().any(|p| is_inside(path, p)));
-        let files = env::scripts(project, &root, "", false)
-            .into_iter()
-            .filter(|p| !is_library(&slashes(p)))
-            .filter_map(|p| env::read_script(project, &p))
-            .map(|f| (f.path.clone(), Rc::new(f)))
-            .collect();
+        let known = self.projects.get(&root).map(|s| &s.files);
+        let mut files = BTreeMap::new();
+        let mut broken = BTreeSet::new();
+        for path in env::scripts(project, &root, "", false).into_iter().filter(|p| !is_library(&slashes(p))) {
+            if let Some(file) = env::read_script(project, &path) {
+                files.insert(file.path.clone(), Rc::new(file));
+            } else if let Some((path, file)) = known.and_then(|files| files.get_key_value(&slashes(&path))) {
+                files.insert(path.clone(), file.clone());
+                broken.insert(path.clone());
+            }
+        }
         let mut declarations = env::scripts(project, &root, "", true);
         declarations.retain(|p| p.ends_with(".d.ts") && !is_library(&slashes(p)));
         let declarations = declarations.iter().map(|p| absolute(&root, p)).collect();
         let types = if config.has_base() { env::read_base_types(project) } else { Vec::new() };
         let is_old = std::mem::take(&mut config.typed);
         let scripts = script_folders(project, &root);
-        let mut state = State { config, files, libraries, types, declarations, scripts, typed: false };
+        let mut state = State { config, files, broken, libraries, types, declarations, scripts, typed: false };
         match self.connect(project, &root, &state) {
             Ok(()) => state.typed = gets_types(project, &root),
             Err(e) => host::log(openidea_plugin::LogLevel::Warn, &format!("types of {root}: {e}")),
@@ -280,12 +320,15 @@ impl Main {
         if is_old {
             env::save_project(&root, &state.config)?;
             if own_config(project, &root)? == Some(OwnConfig::Old) {
-                info("Apps Script Environment", OLD_CONFIG);
+                info_in(project, "Apps Script Environment", OLD_CONFIG);
             }
         }
+        let is_gone = |path: &&String| !state.files.contains_key(*path) && !self.open.contains(*path);
+        let gone = self.published.get(&root).map(|p| p.keys().filter(is_gone).cloned().collect()).unwrap_or_default();
         self.projects.insert(root.clone(), state);
         self.checkers.entry(root.clone()).or_default().changed();
-        self.check(&root);
+        self.clear_problems(&root, gone);
+        self.check_all(&root);
         Ok(())
     }
 
@@ -346,6 +389,7 @@ impl Main {
         let mut changed = false;
         let mut stale = false;
         let mut manifest = false;
+        let mut gone = Vec::new();
         for path in paths {
             let absolute = absolute(root, path);
             let name = absolute.rsplit('/').next().unwrap_or_default();
@@ -369,12 +413,19 @@ impl Main {
             }
             changed = true;
             match env::read_script(&project, &absolute) {
-                Some(file) => drop(state.files.insert(absolute, Rc::new(file))),
+                Some(file) => {
+                    state.broken.remove(&absolute);
+                    state.files.insert(absolute, Rc::new(file));
+                }
                 // while a file doesn't parse, what it declared before still counts
-                None if project.exists(&absolute).unwrap_or(false) => {}
-                None => drop(state.files.remove(&absolute)),
+                None if project.exists(&absolute).unwrap_or(false) => drop(state.broken.insert(absolute)),
+                None => {
+                    state.files.remove(&absolute);
+                    gone.push(absolute);
+                }
             }
         }
+        self.clear_problems(root, gone);
         if manifest {
             let _ = self.load(&project);
             request_versions();
@@ -392,34 +443,84 @@ impl Main {
     // Problems
 
     /// Publishes the problems of the project's open files.
-    fn check(&self, root: &str) {
-        let Some(state) = self.projects.get(root) else { return };
-        for editor in host::open_editors().unwrap_or_default() {
-            let path = slashes(&editor.path);
-            if self.state_of(&path).is_none_or(|(r, _)| r != root) || !env::is_script(&path) {
-                continue;
-            }
+    fn check(&mut self, root: &str) {
+        self.open.extend(host::open_editors().unwrap_or_default().iter().map(|e| slashes(&e.path)));
+        let is_here = |path: &&String| env::is_script(path) && self.state_of(path).is_some_and(|(r, _)| r == root);
+        for path in self.open.iter().filter(is_here).cloned().collect::<Vec<_>>() {
             let Some(project) = host::project_of(&path) else { continue };
-            // while it doesn't parse, the server reports why
-            let Some(file) = env::read_script(&project, &editor.path) else { continue };
-            let world = state.world(&file);
-            let mut found = imports::diagnostics(world);
-            found.extend(checks::diagnostics(world));
-            found.retain(|d| d.code.as_deref().is_none_or(is_on));
-            if let Some(checker) = self.checkers.get(root).filter(|_| checks_types(state)) {
-                if checker.is_active() {
-                    // the compiler reports them too
-                    found.retain(|d| !checks::is_type_mismatch(d));
-                }
-                found.extend(checker.diagnostics(&path, &file.tree.text));
-                if checker.needs(&path, &file.tree.text) || checker.is_waiting() {
-                    let _ = host::schedule(TYPES, START_DELAY_MS);
-                }
+            // while it doesn't parse, the server reports why, and the problems from before stay
+            let Some(file) = env::read_script(&project, &path) else { continue };
+            self.check_file(root, &file);
+        }
+    }
+
+    /// Publishes the problems of the project's open files now, and soon those of the others: they
+    /// share their globals.
+    fn check_all(&mut self, root: &str) {
+        self.check(root);
+        let Some(state) = self.projects.get(root) else { return };
+        self.unchecked.insert(root.to_owned(), state.files.keys().cloned().collect());
+        let _ = host::schedule(PROBLEMS, PROBLEMS_DELAY_MS);
+    }
+
+    /// Checks some of the waiting files, and the rest later.
+    fn check_waiting(&mut self) {
+        let start = Instant::now();
+        while start.elapsed() < PROBLEMS_SLICE {
+            self.unchecked.retain(|_, paths| !paths.is_empty());
+            let Some(mut waiting) = self.unchecked.first_entry() else { return };
+            let root = waiting.key().clone();
+            let Some(path) = waiting.get_mut().pop_first() else { continue };
+            let Some(state) = self.projects.get(&root).filter(|s| !s.broken.contains(&path)) else { continue };
+            if let Some(file) = state.files.get(&path).cloned() {
+                self.check_file(&root, &file);
             }
-            for d in &mut found {
-                d.source = Some("Apps Script".into());
+        }
+        let _ = host::schedule(PROBLEMS, START_DELAY_MS);
+    }
+
+    fn check_file(&mut self, root: &str, file: &File) {
+        let Some(state) = self.projects.get(root) else { return };
+        let world = state.world(file);
+        let mut found = imports::diagnostics(world);
+        found.extend(checks::diagnostics(world));
+        let suppressed = suppress::find(file);
+        found.retain(|d| {
+            let is_covered = |code| suppressed.iter().any(|s| s.covers(code, d.range.start));
+            d.code.as_deref().is_none_or(|code| is_on(code) && !is_covered(code))
+        });
+        // the compiler is only asked about open files
+        let checker = self.checkers.get(root).filter(|_| self.open.contains(&file.path) && checks_types(state));
+        if let Some(checker) = checker {
+            let (path, text) = (&file.path, &file.tree.text);
+            if checker.is_active() {
+                // the compiler reports them too
+                found.retain(|d| !checks::is_type_mismatch(d));
             }
-            let _ = host::publish_diagnostics(&editor.path, &found);
+            found.extend(checker.diagnostics(path, text));
+            if checker.needs(path, text) || checker.is_waiting() {
+                let _ = host::schedule(TYPES, START_DELAY_MS);
+            }
+        }
+        for d in &mut found {
+            d.source = Some("Apps Script".into());
+        }
+        self.publish(root, &file.path, &found);
+    }
+
+    fn publish(&mut self, root: &str, path: &str, found: &[Diagnostic]) {
+        let published = self.published.entry(root.to_owned()).or_default();
+        // what an earlier instance of the plugin published isn't known
+        let had_any = published.insert(path.to_owned(), !found.is_empty()).unwrap_or(true);
+        if had_any || !found.is_empty() {
+            let _ = host::publish_diagnostics(path, found);
+        }
+    }
+
+    fn clear_problems(&mut self, root: &str, files: Vec<String>) {
+        let open: Vec<_> = self.open.iter().filter(|p| !self.projects.contains_key(root) && is_inside(p, root)).cloned().collect();
+        for path in files.into_iter().chain(open) {
+            self.publish(root, &path, &[]);
         }
     }
 
@@ -433,7 +534,7 @@ impl Main {
             // after the last failure its errors go, and the plugin's own checks come back
             let mut has_stopped = found.stopped.is_some();
             if let Some(reason) = found.stopped {
-                self.report_types(&reason, false);
+                self.report_types(&root, &reason, false);
             }
             if found.changed {
                 self.check(&root);
@@ -446,10 +547,10 @@ impl Main {
                     while checker.stop(e.to_string()).is_none() {}
                     has_stopped = true;
                     let reason = if is_denied { "the plugin is not allowed to run Node.js" } else { "Node.js was not found" };
-                    self.report_types(reason, true);
+                    self.report_types(&root, reason, true);
                 } else if let Some(reason) = checker.stop(e.to_string()) {
                     has_stopped = true;
-                    self.report_types(&reason, false);
+                    self.report_types(&root, &reason, false);
                 }
             }
             if has_stopped {
@@ -470,12 +571,14 @@ impl Main {
         let Some(project) = host::project_of(root) else { return Ok(()) };
         let mut open = BTreeMap::new();
         let mut wanted = None;
-        for editor in host::open_editors().unwrap_or_default() {
-            let path = slashes(&editor.path);
+        // those of the current window first
+        let mut paths: Vec<_> = host::open_editors().unwrap_or_default().iter().map(|e| slashes(&e.path)).collect();
+        paths.extend(self.open.iter().filter(|p| !paths.contains(p)).cloned().collect::<Vec<_>>());
+        for path in paths {
             if !(env::is_script(&path) || path.ends_with(".d.ts")) || self.state_of(&path).is_none_or(|(r, _)| r != root) {
                 continue;
             }
-            let Ok(text) = project.read_file(&editor.path) else { continue };
+            let Ok(text) = project.read_file(&path) else { continue };
             let is_checked = path.ends_with(".js") || path.ends_with(".gs");
             if wanted.is_none() && is_checked && checker.needs(&path, &text) && File::parse(&path, &text).is_some() {
                 wanted = Some((path.clone(), text.clone()));
@@ -495,7 +598,7 @@ impl Main {
     }
 
     /// Says why types aren't checked. What the user has to set up is only said once.
-    fn report_types(&self, reason: &str, is_setup: bool) {
+    fn report_types(&self, root: &str, reason: &str, is_setup: bool) {
         if is_setup {
             if host::storage::get(TOLD_NODE).ok().flatten().is_some_and(|told| told == reason) {
                 return;
@@ -508,7 +611,11 @@ impl Main {
             NotificationAction::new("Permissions", "show-permissions"),
             NotificationAction::new("Settings", "show-settings"),
         ];
-        warn("Apps Script types are not checked", &body, &actions[usize::from(!is_setup)..]);
+        let (title, actions) = ("Apps Script types are not checked", &actions[usize::from(!is_setup)..]);
+        match host::project_of(root) {
+            Some(project) => warn_in(&project, title, &body, actions),
+            None => warn(title, &body, actions),
+        }
     }
 
     // Types for the language server
@@ -639,13 +746,36 @@ impl Main {
             (text, format!("Apps Script Environment: Enabled\nActive: {}", active.join(", ")))
         };
         let item = StatusItem { text, tooltip: Some(tooltip), command: Some("manage".into()) };
-        let entries = self.entries(project, &root, &config).into_iter().map(|e| match e {
+        let _ = host::set_context("versions", !self.managed(&root).is_empty());
+        let mut entries = vec![StatusMenuEntry::Header("Apps Script Environment".into())];
+        entries.extend(self.entries(project, &root, &config).into_iter().map(|e| match e {
             Entry::Header(text) => StatusMenuEntry::Header(text.into()),
             Entry::Separator => StatusMenuEntry::Separator,
             Entry::Command { label, id, arg: None } => StatusMenuEntry::action(label, id),
             Entry::Command { label, id, arg: Some(arg) } => StatusMenuEntry::action(label, id).with_argument(&arg),
-        });
-        let _ = host::set_window_status_item_menu(STATUS, &item, &entries.collect::<Vec<_>>());
+        }));
+        if entries.len() > MAX_MENU {
+            // the last three are for all libraries
+            let end = entries.split_off(entries.len() - 3);
+            entries.truncate(MAX_MENU - 1 - end.len());
+            entries.push(StatusMenuEntry::action("More...", "manage"));
+            entries.extend(end);
+        }
+        let (shown, hidden) = if config.enabled { (STATUS, STATUS_OFF) } else { (STATUS_OFF, STATUS) };
+        let _ = host::remove_window_status_item(hidden);
+        let _ = host::set_window_status_item_menu(shown, &item, &entries);
+    }
+
+    /// Whether a library of the project is being downloaded, or soon will be.
+    fn is_waiting(&self, root: &str) -> bool {
+        let Some(state) = self.projects.get(root) else { return false };
+        let failed = self.reported.get(root);
+        let is_missing = |d: &Dependency| {
+            let is_there = self.is_loaded(root, &d.name) || d.version.is_none() && has_files(&d.name);
+            let name = format!("{} ", d.name);
+            !is_there && failed.is_none_or(|messages| messages.iter().all(|m| !m.starts_with(&name)))
+        };
+        self.managed(root).iter().any(|d| state.config.active.contains(&d.name) && is_missing(d))
     }
 
     fn entries(&self, project: &Project, root: &str, config: &ProjectConfig) -> Vec<Entry> {
@@ -660,7 +790,7 @@ impl Main {
             entry(format!("{}{}", mark(config.has_base()), env::base_label(project)), "toggle-base"),
         ];
         let libraries = env::libraries();
-        for library in libraries.iter().take(MAX_MENU_LIBRARIES) {
+        for library in &libraries {
             let on = mark(config.active.contains(&library.name));
             let version = self.version_text(root, &library.name).map(|v| format!(" ({v})")).unwrap_or_default();
             let auto = if library.auto_enable { " [auto]" } else { "" };
@@ -670,7 +800,7 @@ impl Main {
         if !versioned.is_empty() {
             out.push(Entry::Header("Versions"));
         }
-        for library in versioned.iter().take(MAX_MENU_LIBRARIES) {
+        for library in &versioned {
             out.push(entry_for(format!("Change {} Version...", library.name), "change-version", &library.name));
         }
         out.push(Entry::Separator);
@@ -1251,15 +1381,6 @@ fn disconnect(project: &Project, root: &str) -> Result<(), Error> {
     project.set_script_libraries(&ScriptLibraries::default())
 }
 
-/// Removes the problems from a project's open files.
-fn clear_problems(root: &str) {
-    for editor in host::open_editors().unwrap_or_default() {
-        if is_inside(&slashes(&editor.path), root) {
-            let _ = host::publish_diagnostics(&editor.path, &[]);
-        }
-    }
-}
-
 fn item(key: &str, label: &str) -> PickItem {
     PickItem { key: key.into(), label: label.into(), description: None }
 }
@@ -1367,6 +1488,7 @@ impl Plugin for Main {
     fn handle_events(&mut self, events: &[Event], ctx: &Invocation) {
         let mut changed: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut recheck = false;
+        let mut recheck_all = false;
         let mut saved = false;
         for event in events {
             match event {
@@ -1380,6 +1502,7 @@ impl Plugin for Main {
                     recheck = true;
                 }
                 Event::Timer(id) if id == TYPES => self.check_types(),
+                Event::Timer(id) if id == PROBLEMS => self.check_waiting(),
                 Event::WatchedFilesChanged(batch) => {
                     let paths = || [&batch.created, &batch.modified, &batch.removed].into_iter().flatten().map(|p| slashes(p));
                     for library in env::libraries() {
@@ -1406,18 +1529,34 @@ impl Plugin for Main {
                     self.manifests.remove(&slashes(root));
                     self.watched.remove(&slashes(root));
                     self.checkers.remove(&slashes(root));
+                    self.unchecked.remove(&slashes(root));
+                    self.published.remove(&slashes(root));
+                    self.open.retain(|p| !is_inside(p, &slashes(root)));
                 }
                 Event::Other { kind, data } if kind == EventKind::FileClosed.name() => {
-                    if let Ok(path) = serde_json::from_str::<String>(data)
-                        && self.state_of(&slashes(&path)).is_some()
-                    {
-                        let _ = host::publish_diagnostics(&path, &[]);
+                    let Ok(path) = serde_json::from_str::<String>(data) else { continue };
+                    let path = slashes(&path);
+                    self.open.remove(&path);
+                    self.hints.remove(&path);
+                    let Some((root, state)) = self.state_of(&path) else { continue };
+                    let root = root.clone();
+                    let Some(file) = state.files.get(&path).cloned() else {
+                        self.publish(&root, &path, &[]);
+                        continue;
+                    };
+                    let text = host::project_of(&path).and_then(|p| p.read_file(&path).ok());
+                    if text.is_some_and(|text| text == file.tree.text) {
+                        // the compiler only checks open files
+                        self.check_file(&root, &file);
+                    } else {
+                        // its unsaved text is gone
+                        changed.entry(root).or_default().push(path);
                     }
                 }
                 Event::Other { kind, .. } if kind == EventKind::SettingsChanged.name() => {
                     let _ = host::storage::delete(TOLD_NODE);
                     self.checkers.values_mut().for_each(Checker::retry);
-                    recheck = true;
+                    recheck_all = true;
                 }
                 _ => {}
             }
@@ -1433,7 +1572,7 @@ impl Plugin for Main {
                 state.typed = gets_types(&project, &root);
             }
             if self.update(&root, &paths) {
-                self.check(&root);
+                self.check_all(&root);
                 if let Some(state) = self.projects.get(&root)
                     && let Some(project) = host::project_of(&root)
                 {
@@ -1444,14 +1583,22 @@ impl Plugin for Main {
                 }
             }
         }
-        if recheck {
-            for root in self.projects.keys() {
-                self.check(root);
+        for root in self.projects.keys().cloned().collect::<Vec<_>>() {
+            if recheck_all {
+                self.check_all(&root);
+            } else if recheck {
+                self.check(&root);
             }
         }
         if let Some(project) = &project {
             self.show_status(project);
             self.watch(project);
+            // the timer of the downloads may belong to another window, and only this one can show its status
+            if let Ok(root) = root_of(project)
+                && self.is_waiting(&root)
+            {
+                let _ = host::schedule(&format!("{STATUS_TIMER}{}", key_of(&root)), STATUS_DELAY_MS);
+            }
         }
     }
 }
@@ -1475,6 +1622,8 @@ impl Main {
                 request_versions();
                 Ok(())
             }
+            ("environment-menu", _) => self.manage(&needed()?, ctx),
+            ("show-targets", Some(place)) => self.show_targets(place),
             ("optimize-imports", _) => self.optimize_imports(ctx),
             ("open-folder", Some(path)) => host::open_project(path, true),
             ("show-permissions", _) => host::open_permissions(),
@@ -1488,6 +1637,67 @@ impl Main {
         let path = slashes(&doc.path);
         let (_, state) = self.state_of(&path)?;
         Some((File::parse(&path, &doc.text)?, state))
+    }
+
+    /// The spreadsheet hints of a file. While it doesn't parse, those from before it was broken.
+    fn hints_of(&mut self, path: &str, text: &str) -> Vec<ShownHint> {
+        let Some((_, state)) = self.state_of(path) else { return Vec::new() };
+        let Some(file) = File::parse(path, text) else {
+            let Some((old, hints)) = self.hints.get(path) else { return Vec::new() };
+            let moved = |hint: &ShownHint| {
+                let line = hints::moved_line(old, text, hint.range.start.line)?;
+                let at = Position { line, ..hint.range.start };
+                Some(ShownHint { range: Range { start: at, end: at }, ..hint.clone() })
+            };
+            return hints.iter().filter_map(moved).collect();
+        };
+        // One lens: the editor sorts those of a line by title, which puts the sheet first.
+        let shown = |hint: hints::Hint| ShownHint {
+            range: file.range(hint.offset, hint.offset),
+            title: hint.labels.join("\u{2003}"),
+            targets: hint.targets,
+        };
+        let hints: Vec<_> = hints::find(state.world(&file)).into_iter().map(shown).collect();
+        self.hints.insert(path.to_owned(), (text.to_owned(), hints.clone()));
+        hints
+    }
+
+    /// Lists everything the function at `line:path` opens; the hint above it is cut.
+    fn show_targets(&mut self, place: &str) -> Result<(), Error> {
+        let Some((line, path)) = place.split_once(':') else { return Ok(()) };
+        let project = host::project_of(path).ok_or_else(|| Error::NotFound(path.to_owned()))?;
+        let text = project.read_file(path)?;
+        let hints = self.hints_of(path, &text);
+        let Some(hint) = hints.iter().find(|h| h.range.start.line.to_string() == line) else { return Ok(()) };
+        let items: Vec<_> = hint
+            .targets
+            .iter()
+            .enumerate()
+            .map(|(at, (spreadsheets, sheets))| {
+                let is_both = !spreadsheets.is_empty() && !sheets.is_empty();
+                PickItem {
+                    key: at.to_string(),
+                    label: if spreadsheets.is_empty() { sheets } else { spreadsheets }.clone(),
+                    description: is_both.then(|| sheets.clone()),
+                }
+            })
+            .collect();
+        host::pick_at("Spreadsheets and Sheets", path, hint.range.start.line, &items)?;
+        Ok(())
+    }
+}
+
+impl HoverProvider for Main {
+    fn hover(&mut self, doc: &Document, at: Position) -> Option<Hover> {
+        let (_, state) = self.state_of(&slashes(&doc.path))?;
+        let offset = text::offset(&doc.text, at)?;
+        // most names are not of a library, which is known without parsing
+        let word = hover::word_at(&doc.text, offset);
+        if state.libraries.iter().all(|l| !l.symbols.contains_key(word)) {
+            return None;
+        }
+        let (file, state) = self.document(doc)?;
+        hover::find(state.world(&file), offset as u32)
     }
 }
 
@@ -1533,6 +1743,15 @@ impl Providers for Main {
                 out.push(action(title, "quickfix", vec![imports::add(&file, library, &missing.name)]));
             }
         }
+        let (all, count) = imports::add_all(world);
+        if !all.is_empty() {
+            const TITLE: &str = "Add all missing imports";
+            if count > 1 && !out.is_empty() {
+                out.push(CodeAction { preferred: false, ..action(TITLE.into(), "quickfix", all.clone()) });
+            }
+            // what Code Cleanup runs
+            out.push(action(TITLE.into(), "source.fixAll", all));
+        }
         let optimized = imports::optimize(world);
         if !optimized.edits.is_empty() {
             let on_import = file.imports.iter().any(|i| touches(file.node_range(i.statement)));
@@ -1551,20 +1770,15 @@ impl LanguageFeatures for Main {
         if !is_on("spreadsheet-hints") {
             return Vec::new();
         }
-        let Some((file, state)) = self.document(doc) else { return Vec::new() };
-        let mut out = Vec::new();
-        for hint in hints::find(state.world(&file)) {
-            let range = file.range(hint.offset, hint.offset);
-            // One lens: the editor sorts those of a line by title, which puts the sheet first.
-            out.push(CodeLens {
-                range,
-                title: hint.labels.join("\u{2003}"),
-                command: "show-settings".into(),
-                argument: None,
-            });
-        }
-        out
+        let path = slashes(&doc.path);
+        let lens = |hint: ShownHint| CodeLens {
+            range: hint.range,
+            title: hint.title,
+            command: "show-targets".into(),
+            argument: Some(format!("{}:{path}", hint.range.start.line)),
+        };
+        self.hints_of(&path, &doc.text).into_iter().map(lens).collect()
     }
 }
 
-register_plugin!(Main, providers, completion_list, language_features);
+register_plugin!(Main, providers, completion_list, hover, language_features);

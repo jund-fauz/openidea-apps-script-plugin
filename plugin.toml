@@ -21,7 +21,7 @@ optional = ["editor.write", "project.write", "process:clasp", "process:node", "c
 "editor.read" = "Checks unsaved scripts while you type."
 "storage" = "Remembers the libraries, and which projects use them."
 "events" = "Notices opened and changed scripts."
-"editor.write" = "Runs Optimize Apps Script Imports."
+"editor.write" = "Runs Optimize Apps Script Imports, and changes a library's version in an appsscript.json with unsaved edits."
 "project.write" = "Changes a library's version in appsscript.json when you choose one."
 "process:clasp" = "Downloads the libraries appsscript.json names, and lists their versions."
 "process:node" = "Checks types with the TypeScript compiler that comes with OpenIDEA."
@@ -31,26 +31,40 @@ optional = ["editor.write", "project.write", "process:clasp", "process:node", "c
 title = "Apps Script Environment"
 schema = "settings.schema.json"
 
+# An item's icon can't change, so there is one for each state.
 [[contributes.statusBar]]
 id = "environment"
-text = "GAS"
+text = "GAS: ON"
+icon = "icons/appsScriptOn.svg"
 tooltip = "Apps Script Environment (click to manage)"
 command = "manage"
 align = "right"
+when = "plugin.jund-fauz.apps-script.enabled"
+
+[[contributes.statusBar]]
+id = "environment-off"
+text = "GAS: OFF"
+icon = "icons/appsScriptOff.svg"
+tooltip = "Apps Script Environment: Disabled (click to manage)"
+command = "manage"
+align = "right"
+when = "!plugin.jund-fauz.apps-script.enabled"
 
 [[contributes.providers]]
-kinds = ["completion", "definition", "code-actions", "code-lenses"]
+kinds = ["completion", "definition", "hover", "code-actions", "code-lenses"]
 languages = ["javascript"]
 
 [[contributes.commands]]
 id = "enable"
 title = "Enable Apps Script Environment"
 category = "Apps Script"
+when = "!plugin.jund-fauz.apps-script.enabled"
 
 [[contributes.commands]]
 id = "disable"
 title = "Disable Apps Script Environment"
 category = "Apps Script"
+when = "plugin.jund-fauz.apps-script.enabled"
 
 [[contributes.commands]]
 id = "manage"
@@ -76,13 +90,25 @@ category = "Apps Script"
 id = "change-version"
 title = "Change Library Version..."
 category = "Apps Script"
+when = "plugin.jund-fauz.apps-script.versions"
 
 [[contributes.commands]]
 id = "set-up-clasp"
 title = "Set Up clasp..."
 category = "Apps Script"
 
+# The submenu of Tools. An IDE without submenus shows its commands as a list.
+[[contributes.commands]]
+id = "environment-menu"
+title = "Apps Script Environment"
+hidden = true
+
 # Run by the status bar menu, notifications and hints.
+[[contributes.commands]]
+id = "show-targets"
+title = "Apps Script: Spreadsheets and Sheets"
+hidden = true
+
 [[contributes.commands]]
 id = "toggle-base"
 title = "Apps Script: Toggle Types"
@@ -115,32 +141,8 @@ hidden = true
 
 [[contributes.menus]]
 menu = "tools"
-command = "enable"
-when = "!plugin.jund-fauz.apps-script.enabled"
+command = "environment-menu"
 
-[[contributes.menus]]
-menu = "tools"
-command = "disable"
-when = "plugin.jund-fauz.apps-script.enabled"
-
-[[contributes.menus]]
-menu = "tools"
-command = "import-library"
-
-[[contributes.menus]]
-menu = "tools"
-command = "change-version"
-when = "plugin.jund-fauz.apps-script.enabled"
-
-[[contributes.menus]]
-menu = "tools"
-command = "set-up-clasp"
-
-[[contributes.menus]]
-menu = "tools"
-command = "configure"
-
-[[contributes.menus]]
-menu = "tools"
-command = "optimize-imports"
-when = "plugin.jund-fauz.apps-script.enabled"
+[[contributes.toolsSubmenus]]
+command = "environment-menu"
+commands = ["enable", "disable", "import-library", "change-version", "set-up-clasp", "configure", "optimize-imports"]

@@ -7,6 +7,7 @@ use openidea_plugin::{Diagnostic, Severity};
 use crate::ast::{Id, Keyword, Kind, Tree};
 use crate::jsdoc;
 use crate::model::{Edit, File, Import, ImportedName, SymbolKind, World, bound_by};
+use crate::suppress;
 
 pub const MISSING: &str = "missing-library-import";
 pub const UNUSED: &str = "unused-library-import";
@@ -138,23 +139,59 @@ fn unused(world: World<'_>) -> Vec<(Keyword, Id)> {
 /// The edit that imports `name`: into an existing import of the library, or as a new statement.
 pub fn add(file: &File, library: &str, name: &str) -> Edit {
     match file.imports.iter().find(|i| i.library == library) {
-        Some(import) => add_to(file, import, name),
-        None => new_statement(file, library, name),
+        Some(import) => add_to(file, import, &[name]),
+        None => new_statements(file, &[(library, vec![name])]),
     }
+}
+
+/// The edits that import every missing name that only one library has, and the number of names.
+pub fn add_all(world: World<'_>) -> (Vec<Edit>, usize) {
+    let missing = missing(world);
+    let suppressed = suppress::find(world.file);
+    // by library, in the order of the file
+    let mut wanted: Vec<(&str, Vec<&str>)> = Vec::new();
+    for m in &missing {
+        let [library] = &m.libraries[..] else { continue };
+        let at = world.file.node_range(m.node).start;
+        if suppressed.iter().any(|s| s.covers(MISSING, at)) {
+            continue;
+        }
+        let known = wanted.iter().position(|(l, _)| l == library).unwrap_or_else(|| {
+            wanted.push((library, Vec::new()));
+            wanted.len() - 1
+        });
+        if !wanted[known].1.contains(&m.name.as_str()) {
+            wanted[known].1.push(&m.name);
+        }
+    }
+    let count = wanted.iter().map(|(_, names)| names.len()).sum();
+    let mut edits = Vec::new();
+    wanted.retain(|(library, names)| match world.file.imports.iter().find(|i| i.library == *library) {
+        Some(import) => {
+            edits.push(add_to(world.file, import, names));
+            false
+        }
+        None => true,
+    });
+    if !wanted.is_empty() {
+        edits.push(new_statements(world.file, &wanted));
+    }
+    edits.sort_by_key(|e| e.start);
+    (edits, count)
 }
 
 fn insert(at: u32, text: String) -> Edit {
     Edit { start: at, end: at, text }
 }
 
-fn add_to(file: &File, import: &Import, name: &str) -> Edit {
+fn add_to(file: &File, import: &Import, names: &[&str]) -> Edit {
     let t = &file.tree;
     let pattern = t.node(import.pattern);
     if let Some(rest) = import.rest {
-        return insert(t.node(rest).start, format!("{name}, "));
+        return insert(t.node(rest).start, format!("{}, ", names.join(", ")));
     }
     let Some(last) = import.props.last() else {
-        return Edit { start: pattern.start, end: pattern.end, text: format!("{{ {name} }}") };
+        return Edit { start: pattern.start, end: pattern.end, text: format!("{{ {} }}", names.join(", ")) };
     };
     let last = t.node(last.node);
     let src = &t.text;
@@ -162,13 +199,14 @@ fn add_to(file: &File, import: &Import, name: &str) -> Edit {
     let before = &src[line_start..last.start as usize];
     if src[pattern.start as usize..pattern.end as usize].contains('\n') {
         let indent = indent_of(before);
+        let lines = names.join(&format!(",\n{indent}"));
         let comma = src[last.end as usize..].find(',').map(|i| last.end + i as u32);
         return match comma.filter(|c| *c < pattern.end && src[last.end as usize..*c as usize].trim().is_empty()) {
-            Some(comma) => insert(comma + 1, format!("\n{indent}{name}")),
-            None => insert(last.end, format!(",\n{indent}{name}")),
+            Some(comma) => insert(comma + 1, format!("\n{indent}{lines}")),
+            None => insert(last.end, format!(",\n{indent}{lines}")),
         };
     }
-    insert(last.end, format!(", {name}"))
+    insert(last.end, format!(", {}", names.join(", ")))
 }
 
 fn indent_of(line: &str) -> &str {
@@ -180,7 +218,8 @@ fn next_line(src: &str, offset: u32) -> usize {
     src[offset as usize..].find('\n').map_or(src.len(), |i| offset as usize + i + 1)
 }
 
-fn new_statement(file: &File, library: &str, name: &str) -> Edit {
+/// One statement per library.
+fn new_statements(file: &File, imports: &[(&str, Vec<&str>)]) -> Edit {
     let t = &file.tree;
     let src = &t.text;
     let semicolon = if uses_semicolons(file) { ";" } else { "" };
@@ -188,7 +227,10 @@ fn new_statement(file: &File, library: &str, name: &str) -> Edit {
     let before = if at > 0 && !src[..at].ends_with('\n') { "\n" } else { "" };
     let rest = &src[at..];
     let after = if below_import || rest.is_empty() || rest.starts_with(['\n', '\r']) { "\n" } else { "\n\n" };
-    insert(at as u32, format!("{before}const {{ {name} }} = {library}{semicolon}{after}"))
+    let statement =
+        |(library, names): &(&str, Vec<&str>)| format!("const {{ {} }} = {library}{semicolon}", names.join(", "));
+    let statements = imports.iter().map(statement).collect::<Vec<_>>().join("\n");
+    insert(at as u32, format!("{before}{statements}{after}"))
 }
 
 /// Below the imports at the top of the file, else below its comments and `"use strict"`. The flag
