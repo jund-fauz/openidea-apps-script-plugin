@@ -184,10 +184,21 @@ const dialogs = {
     // The saved names of the libraries that are gone
     const removed = [];
     const names = (but = -1) => rows.filter((_, i) => i !== but).map((r) => r.name);
-    const everything = () => ({ rows, removed });
+    const everything = () => ({ rows, removed, types: mode.value });
+    const mode = el(
+      "select",
+      { "aria-label": "TypeScript type checking", on: { change: () => changed() } },
+      el("option", { value: "off", textContent: "Off" }),
+      el("option", { value: "on", textContent: "On" }),
+      el("option", { value: "strict", textContent: "Strict (every parameter needs a type, null and undefined are checked)" }),
+    );
+    mode.value = types;
+    const saved = JSON.stringify(everything());
+    const apply = button("Apply", () => wait("apply"), { disabled: true });
+    const changed = () => (apply.disabled = JSON.stringify(everything()) === saved);
     const wait = (op) => {
       problem.textContent = "";
-      primary.disabled = toggle.disabled = true;
+      primary.disabled = toggle.disabled = apply.disabled = true;
       send(op, everything());
     };
 
@@ -223,7 +234,12 @@ const dialogs = {
           checked: r.auto,
           tabIndex: -1,
           "aria-label": `Automatically enable ${r.name}`,
-          on: { change: (e) => (r.auto = e.target.checked) },
+          on: {
+            change: (e) => {
+              r.auto = e.target.checked;
+              changed();
+            },
+          },
         }),
         r.name,
         "Global",
@@ -239,6 +255,7 @@ const dialogs = {
           if (index < 0) return;
           rows[index].auto = !rows[index].auto;
           all.set(rows, index);
+          changed();
         },
         Delete: remove,
       },
@@ -248,19 +265,23 @@ const dialogs = {
         if (index == null) index = rows.push(row) - 1;
         else rows[index] = row;
         all.set(rows, index);
+        changed();
       },
       libraries({ rows: more }) {
         rows.push(...more);
         all.set(rows, rows.length - 1);
+        changed();
       },
       removed({ index }) {
         const [gone] = rows.splice(index, 1);
         if (gone.from != null) removed.push(gone.from);
         all.set(rows);
+        changed();
       },
       problem: () => {
         primary.disabled = false;
         toggle.disabled = !project;
+        changed();
       },
     };
     return [
@@ -273,11 +294,11 @@ const dialogs = {
         "Library versions:",
         row("Taken from appsscript.json, downloaded with clasp", button("Set Up clasp...", () => send("clasp"), { disabled: !project })),
         "TypeScript type checking:",
-        row(types, button("Checks and Hints...", () => send("checks"))),
+        row(mode, button("Checks and Hints...", () => send("checks"))),
       ),
       text("Managed Apps Script Libraries (checked = auto-enable when Apps Script environment is enabled):"),
       el("div", { class: "side fill" }, el("div", { class: "framed fill" }, all.node), el("div", { class: "buttons" }, ...buttons)),
-      ...footer(ok("OK", () => wait("save")), button("Cancel", close)),
+      ...footer(ok("OK", () => wait("save")), button("Cancel", close), apply),
     ];
   },
 

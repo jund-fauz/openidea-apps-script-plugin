@@ -775,7 +775,7 @@ fn the_settings_show_the_project_and_its_libraries() {
     let content = shown(&mut main, &host, "settings");
     let base = "@types/google-apps-script (from node_modules)";
     assert_eq!(content["project"], json!({ "enabled": true, "active": 2, "base": base }));
-    assert_eq!(content["types"], "On");
+    assert_eq!(content["types"], "on");
     assert_eq!(content["rows"], json!([{
         "from": "MASTER", "name": "MASTER", "entries": [{ "path": LIB, "name": "master", "dir": true }],
         "files": "1 dir", "auto": true, "urls": [], "imported": false, "active": true, "version": "v57",
@@ -1062,4 +1062,71 @@ fn every_dialog_is_declared() {
     for view in ["settings", "add-library", "edit-library", "import-libraries", "clasp"] {
         assert!(manifest.contains(&format!("[[contributes.dialogs]]\nid = \"{view}\"\n")), "{view}");
     }
+}
+
+#[test]
+fn the_type_check_mode_is_chosen_in_the_settings() {
+    let host = with_node();
+    let mut main = enabled(&host);
+    let path = open(&mut main, &host, "Kode.js", "missing()");
+    event(&mut main, &host, Event::Timer("types".into()));
+    let page = Settings::open(&mut main, &host);
+    let choose = |main: &mut Main, op: &str, mode: &str| {
+        sent(main, &host, "settings", op, json!({ "rows": page.rows, "types": mode }))
+    };
+    let shown = choose(&mut main, "apply", "strict");
+    assert_eq!(shown["dialog"]["types"], "strict");
+    assert_eq!(crate::typecheck::mode(), crate::typecheck::Mode::Strict);
+    // it is for all projects, and there is no second place for it
+    assert_eq!(host.storage()["type-check"], "\"strict\"");
+    assert!(!include_str!("../../settings.schema.json").contains("type-check"));
+    assert_eq!(choose(&mut main, "save", "off")["op"], "close");
+    assert_eq!(crate::typecheck::mode(), crate::typecheck::Mode::Off);
+    assert!(messages(&host, &path).is_empty());
+    // a page that doesn't name it keeps it
+    sent(&mut main, &host, "settings", "save", json!({ "rows": page.rows }));
+    assert_eq!(crate::typecheck::mode(), crate::typecheck::Mode::Off);
+}
+
+#[test]
+fn a_changed_mode_checks_the_open_files_again() {
+    let host = host();
+    let mut main = enabled(&host);
+    open(&mut main, &host, "Kode.js", "missing()");
+    event(&mut main, &host, Event::Timer("types".into()));
+    let told = |h: &MockHost| h.notifications().iter().filter(|n| n.title == "Apps Script types are not checked").count();
+    assert_eq!(told(&host), 1);
+    openidea_plugin::host::cancel_schedule("types");
+    let page = Settings::open(&mut main, &host);
+    let save = |main: &mut Main, mode: &str| sent(main, &host, "settings", "save", json!({ "rows": page.rows, "types": mode }));
+    // the same mode does nothing
+    save(&mut main, "on");
+    assert!(!host.timers().contains_key("types"));
+    save(&mut main, "strict");
+    event(&mut main, &host, Event::Timer("types".into()));
+    assert_eq!(told(&host), 2);
+}
+
+#[test]
+fn apply_saves_and_keeps_the_settings_open() {
+    let host = host();
+    let mut main = enabled(&host);
+    let mut page = Settings::open(&mut main, &host);
+    page.rename(&mut main, &host, "MASTER", "MAIN");
+    let apply = |main: &mut Main, page: &Settings| {
+        sent(main, &host, "settings", "apply", json!({ "rows": page.rows, "removed": page.removed }))
+    };
+    let answer = apply(&mut main, &page);
+    assert_eq!((&answer["op"], stored()[0].name.as_str()), (&json!("show"), "MAIN"));
+    // what is shown next starts from what was saved
+    page = Settings { rows: answer["dialog"]["rows"].as_array().unwrap().clone(), removed: Vec::new() };
+    assert_eq!(page.rows[0]["from"], "MAIN");
+    page.rename(&mut main, &host, "MAIN", "LATER");
+    apply(&mut main, &page);
+    assert_eq!(stored().iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["LATER"]);
+    assert!(active(&host).ends_with("LATER"));
+    // a refusal saves nothing
+    page.rows[0]["name"] = json!("a b");
+    assert_eq!(apply(&mut main, &page)["op"], "problem");
+    assert_eq!(stored()[0].name, "LATER");
 }

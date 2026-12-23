@@ -460,6 +460,12 @@ impl Main {
         self.checkers.entry(root.to_owned()).or_default().ask(&project, &folder, request, &text)
     }
 
+    /// Lets the type checkers try again, and say again what is missing.
+    fn retry_types(&mut self) {
+        let _ = host::storage::delete(TOLD_NODE);
+        self.checkers.values_mut().for_each(Checker::retry);
+    }
+
     /// Says why types aren't checked. What the user has to set up is only said once.
     fn report_types(&self, reason: &str, is_setup: bool) {
         if is_setup {
@@ -472,7 +478,7 @@ impl Main {
         let body = body[..1].to_uppercase() + &body[1..];
         let actions = [
             NotificationAction::new("Permissions", "show-permissions"),
-            NotificationAction::new("Settings", "show-settings"),
+            NotificationAction::new("Settings", "configure"),
         ];
         warn("Apps Script types are not checked", &body, &actions[usize::from(!is_setup)..]);
     }
@@ -1111,8 +1117,7 @@ impl Plugin for Main {
                     }
                 }
                 Event::Other { kind, .. } if kind == EventKind::SettingsChanged.name() => {
-                    let _ = host::storage::delete(TOLD_NODE);
-                    self.checkers.values_mut().for_each(Checker::retry);
+                    self.retry_types();
                     recheck = true;
                 }
                 _ => {}

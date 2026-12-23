@@ -82,6 +82,7 @@ struct Message {
     urls: Vec<String>,
     text: String,
     auto: bool,
+    types: Option<Mode>,
 }
 
 fn is_source(path: &str) -> bool {
@@ -176,11 +177,6 @@ impl Main {
         let root = project.and_then(|p| root_of(p).ok()).unwrap_or_default();
         let config = env::project_config(&root);
         let rows = env::libraries().into_iter().map(|l| self.row(&root, &l, Some(l.name.clone()), &config.active));
-        let types = match typecheck::mode() {
-            Mode::Off => "Off",
-            Mode::On => "On",
-            Mode::Strict => "Strict (every parameter needs a type, null and undefined are checked)",
-        };
         json!({
             "kind": SETTINGS,
             "project": project.map(|p| json!({
@@ -188,7 +184,7 @@ impl Main {
                 "active": self.active_labels(p, &root, &config).len(),
                 "base": env::base_label(p),
             })),
-            "types": types,
+            "types": typecheck::mode(),
             "rows": rows.collect::<Vec<_>>(),
         })
     }
@@ -256,6 +252,19 @@ impl Main {
         Ok(())
     }
 
+    /// Saves everything in the settings.
+    fn save(&mut self, project: Option<&Project>, message: &Message) -> Result<(), Error> {
+        self.save_rows(project, &message.rows, &message.removed)?;
+        if let Some(mode) = message.types.filter(|m| *m != typecheck::mode()) {
+            typecheck::set_mode(mode)?;
+            self.retry_types();
+            for root in self.projects.keys() {
+                self.check(root);
+            }
+        }
+        Ok(())
+    }
+
     /// The libraries of the project's `appsscript.json` that aren't in the settings yet.
     fn importable(&self, project: &Project, names: &[String]) -> Result<Vec<Row>, Error> {
         let Some((path, text)) = versions::read_manifest(project) else {
@@ -318,12 +327,16 @@ impl Main {
             }
             // Settings
             "save" => {
-                self.save_rows(project, &message.rows, &message.removed)?;
+                self.save(project, &message)?;
                 close();
+            }
+            "apply" => {
+                self.save(project, &message)?;
+                post(view, &json!({ "op": "show", "dialog": self.settings_content(project) }));
             }
             "toggle" => {
                 let project = needed()?;
-                self.save_rows(Some(project), &message.rows, &message.removed)?;
+                self.save(Some(project), &message)?;
                 let done = self.set_enabled(project, !env::project_config(&root).enabled);
                 self.watch(project);
                 // the libraries are saved now, also when switching failed

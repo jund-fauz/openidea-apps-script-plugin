@@ -1,11 +1,5 @@
 {
   "properties": {
-    "type-check": {
-      "type": "string",
-      "enum": ["off", "on", "strict"],
-      "title": "Check types with the TypeScript compiler: off, on, or strict (also reports missing types and possible null)",
-      "default": "on"
-    },
     "missing-library-import": {
       "type": "boolean",
       "title": "Report library names that are not imported",
