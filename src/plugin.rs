@@ -6,7 +6,7 @@ use std::rc::Rc;
 use openidea_plugin::language_features::{CodeLens, LanguageFeatures};
 use openidea_plugin::providers::{CodeAction, CompletionList, Document, Providers};
 use openidea_plugin::{
-    Context, Error, Event, EventKind, FileDialog, Invocation, Location, NotificationAction, NotificationLevel, PickItem, Plugin,
+    Context, Error, Event, EventKind, Invocation, Location, NotificationAction, NotificationLevel, PickItem, Plugin,
     Position, Project, Range, ScriptLibraries, StatusItem, StatusMenuEntry, SubscriptionOptions, TextEdit, host, register_plugin, text,
 };
 
@@ -16,6 +16,8 @@ use crate::typecheck::{self, Checker, Mode};
 use crate::typings;
 use crate::versions::{self, Dependency, Problem};
 use crate::{checks, completion, hints, imports};
+
+mod dialogs;
 
 const STATUS: &str = "environment";
 const START: &str = "start";
@@ -72,6 +74,8 @@ pub struct Main {
     watched: BTreeMap<String, BTreeSet<String>>,
     /// The type checkers of the projects, by root.
     checkers: BTreeMap<String, Checker>,
+    /// What the open dialogs are about, by project and dialog.
+    dialogs: BTreeMap<(String, &'static str), serde_json::Value>,
 }
 
 /// A `jsconfig.json` or `tsconfig.json` in the project, which the IDE uses instead of the plugin's
@@ -766,53 +770,6 @@ impl Main {
         Ok(())
     }
 
-    /// Explains how to install clasp and log in to it, and checks the result.
-    fn set_up_clasp(&mut self, project: &Project) -> Result<(), Error> {
-        loop {
-            let state = {
-                let _task = host::begin_task("Checking clasp", false);
-                versions::check_setup(project)
-            };
-            let title = match &state {
-                Ok(()) => {
-                    self.reported.clear();
-                    request_versions();
-                    "Set Up clasp: clasp is installed and logged in".to_owned()
-                }
-                Err(problem) => format!("Set Up clasp: {}", problem.text()),
-            };
-            let step = |key: &str, label: &str, text: &str| PickItem {
-                key: key.into(),
-                label: label.into(),
-                description: Some(text.into()),
-            };
-            let items = [
-                item("check", "Check Again"),
-                step("node", "1. Install Node.js 20 or newer, if you do not have it", "nodejs.org"),
-                step("install", "2. Copy the command that installs or updates clasp", INSTALL_CLASP),
-                step("allow", "3. Allow the plugin to run clasp", "clear and select it again if clasp was installed later"),
-                step("api", "4. Turn on the Google Apps Script API for your account", "script.google.com"),
-                step("login", "5. Copy the command that logs in", LOG_IN),
-            ];
-            match host::pick(&title, &items)?.as_deref() {
-                Some("check") => {}
-                Some("node") => return host::open_url(NODE_URL),
-                Some("api") => return host::open_url(API_URL),
-                Some("allow") => return host::open_permissions(),
-                Some(key) => {
-                    let command = if key == "install" { INSTALL_CLASP } else { LOG_IN };
-                    if host::copy_to_clipboard(command).is_ok() {
-                        info("Set Up clasp", &format!("Copied. Run it in a terminal: {command}"));
-                    } else {
-                        info("Set Up clasp", &format!("Run this in a terminal: {command}"));
-                    }
-                    return Ok(());
-                }
-                None => return Ok(()),
-            }
-        }
-    }
-
     /// Watches the folders of the project's libraries that are outside the projects.
     fn watch(&mut self, project: &Project) {
         let Ok(root) = root_of(project) else { return };
@@ -873,7 +830,7 @@ impl Main {
         Ok(())
     }
 
-    /// Reads a library again, says how that went, and updates the projects.
+    /// Reads a library again, and says how that went.
     fn reload_library(&mut self, name: &str) {
         self.forget(name);
         if let Some(config) = env::libraries().iter().find(|l| l.name == name && !l.paths.is_empty()) {
@@ -892,123 +849,6 @@ impl Main {
             }
             self.libraries.insert(name.to_owned(), Rc::new(library));
         }
-        self.load_all();
-    }
-
-    fn configure(&mut self, project: Option<&Project>) -> Result<(), Error> {
-        let libraries = env::libraries();
-        let root = project.and_then(|p| root_of(p).ok());
-        let mut items: Vec<PickItem> = libraries
-            .iter()
-            .map(|l| {
-                let is_active = root.as_ref().is_some_and(|r| env::project_config(r).active.contains(&l.name));
-                let version = root.as_ref().and_then(|r| self.version_text(r, &l.name));
-                let parts = [
-                    if is_active { "Active" } else { "Inactive" }.to_owned(),
-                    version.unwrap_or_else(|| "Own files".into()),
-                    if l.auto_enable { "auto-enable" } else { "manual" }.to_owned(),
-                    l.paths.join(", "),
-                ];
-                let parts: Vec<_> = parts.into_iter().filter(|p| !p.is_empty()).collect();
-                PickItem { key: l.name.clone(), label: l.name.clone(), description: Some(parts.join(" · ")) }
-            })
-            .collect();
-        // no library can have an empty name
-        items.push(item("", IMPORT));
-        items.push(item("@clasp", "Set Up clasp..."));
-        items.push(item("@settings", "Checks and Hints..."));
-        let Some(name) = host::pick("Configure Apps Script Environment", &items)? else { return Ok(()) };
-        match name.as_str() {
-            "@clasp" => return project.map_or(Ok(()), |p| self.set_up_clasp(p)),
-            "@settings" => return host::open_settings(None),
-            _ => {}
-        }
-        match libraries.iter().position(|l| l.name == name) {
-            Some(at) => self.edit_library(project, libraries, at),
-            None => self.import_libraries(project.ok_or(Error::Failed("No project is open.".into()))?),
-        }
-    }
-
-    fn edit_library(&mut self, project: Option<&Project>, mut all: Vec<LibraryConfig>, at: usize) -> Result<(), Error> {
-        let library = &mut all[at];
-        let old = library.name.clone();
-        let mut items = vec![
-            item("rename", "Rename..."),
-            item("add", "Attach File or Folder..."),
-            item("auto", if library.auto_enable { "Don't Enable Automatically" } else { "Enable Automatically" }),
-            item("url", "Add Documentation URL..."),
-        ];
-        if !library.paths.is_empty() {
-            items.insert(2, item("detach", "Detach File or Folder..."));
-        }
-        if !library.doc_urls.is_empty() {
-            items.push(item("edit-url", "Edit Documentation URL..."));
-            items.push(item("docs", "Open Documentation"));
-        }
-        items.push(item("remove", "Remove..."));
-        let Some(action) = host::pick(&format!("Library {old}"), &items)? else { return Ok(()) };
-        let mut new = Some(old.clone());
-        match action.as_str() {
-            "rename" => {
-                let others = env::libraries();
-                let Some(name) = ask_name(&old, Some(&old), &others)? else { return Ok(()) };
-                library.name.clone_from(&name);
-                new = Some(name);
-            }
-            "add" => {
-                let Some(path) = ask_source(project)? else { return Ok(()) };
-                if !library.paths.contains(&path) {
-                    library.paths.push(path);
-                }
-            }
-            "detach" => {
-                let paths: Vec<_> = library.paths.iter().map(|p| item(p, p)).collect();
-                let Some(gone) = host::pick_many("Detach from the library", &paths)? else { return Ok(()) };
-                library.paths.retain(|p| !gone.contains(p));
-            }
-            "auto" => library.auto_enable = !library.auto_enable,
-            "url" => {
-                let Some(url) = ask_url("")? else { return Ok(()) };
-                if !url.is_empty() && !library.doc_urls.contains(&url) {
-                    library.doc_urls.push(url);
-                }
-            }
-            "edit-url" => {
-                let Some(at) = pick_url(&library.doc_urls)? else { return Ok(()) };
-                let Some(url) = ask_url(&library.doc_urls[at])? else { return Ok(()) };
-                if url.is_empty() {
-                    library.doc_urls.remove(at);
-                } else {
-                    library.doc_urls[at] = url;
-                }
-            }
-            "docs" => {
-                let Some(at) = pick_url(&library.doc_urls)? else { return Ok(()) };
-                return host::open_url(&library.doc_urls[at]);
-            }
-            _ => {
-                let question = "It is removed from every project. Its files stay where they are.";
-                if !host::confirm(&format!("Remove the library {old}?"), question)? {
-                    return Ok(());
-                }
-                all.remove(at);
-                new = None;
-            }
-        }
-        env::save_libraries(&all)?;
-        if new.as_ref() != Some(&old) {
-            env::replace_in_projects(&old, new.as_deref())?;
-            self.forget(&old);
-        }
-        match new {
-            Some(name) if matches!(action.as_str(), "rename" | "add" | "detach") => self.reload_library(&name),
-            _ => self.load_all(),
-        }
-        request_versions();
-        if let Some(project) = project {
-            self.show_status(project);
-        }
-        Ok(())
     }
 
     // Editors
@@ -1176,61 +1016,6 @@ fn folder_of(path: &str) -> String {
     parent.unwrap_or(path).to_owned()
 }
 
-/// Asks until the name is fine or the dialog is dismissed.
-fn ask_name(initial: &str, own: Option<&str>, libraries: &[LibraryConfig]) -> Result<Option<String>, Error> {
-    let mut prompt = "Library name, as scripts call it (such as MASTER)".to_owned();
-    let mut value = initial.to_owned();
-    loop {
-        let Some(answer) = host::input(&prompt, Some(&value))? else { return Ok(None) };
-        answer.trim().clone_into(&mut value);
-        match env::name_problem(&value, own, libraries) {
-            Some(problem) => prompt = problem,
-            None => return Ok(Some(value)),
-        }
-    }
-}
-
-/// An empty answer removes the URL.
-fn ask_url(initial: &str) -> Result<Option<String>, Error> {
-    let Some(url) = host::input("Documentation URL", Some(initial))? else { return Ok(None) };
-    let url = url.trim();
-    if !url.is_empty() && !url.starts_with("https://") && !url.starts_with("http://") {
-        return Err(Error::Invalid("The documentation URL must start with https:// or http://.".into()));
-    }
-    Ok(Some(url.to_owned()))
-}
-
-fn pick_url(urls: &[String]) -> Result<Option<usize>, Error> {
-    if urls.len() == 1 {
-        return Ok(Some(0));
-    }
-    let items: Vec<_> = urls.iter().map(|u| item(u, u)).collect();
-    let picked = host::pick("Documentation", &items)?;
-    Ok(urls.iter().position(|u| Some(u) == picked.as_ref()))
-}
-
-fn ask_source(project: Option<&Project>) -> Result<Option<String>, Error> {
-    let kinds = [item("folder", "Folder..."), item("file", "File...")];
-    let path = match host::pick("Attach the library's sources", &kinds)?.as_deref() {
-        Some("folder") => {
-            let root = project.and_then(|p| p.root().ok());
-            host::pick_directory("Library Folder", root.as_deref())?
-        }
-        Some(_) => host::pick_file("Library File", &FileDialog::default())?,
-        None => None,
-    };
-    let path = path.map(|p| slashes(&p));
-    if let Some(path) = &path
-        && path.rsplit('/').next().is_some_and(|name| name.contains('.'))
-        && host::project_of(path).is_some_and(|p| p.read_file(path).is_ok())
-        && !env::is_script(path)
-        && !path.ends_with(".d.ts")
-    {
-        return Err(Error::Invalid("Choose a .js, .gs or .d.ts file.".into()));
-    }
-    Ok(path)
-}
-
 impl Plugin for Main {
     fn activate(&mut self, _ctx: &Context) -> Result<(), Error> {
         for kind in [
@@ -1286,6 +1071,11 @@ impl Plugin for Main {
                     recheck = true;
                 }
                 Event::Timer(id) if id == TYPES => self.check_types(),
+                Event::Timer(id) if id.starts_with(dialogs::CHECK_CLASP) => {
+                    if let Some(project) = ctx.project() {
+                        self.check_clasp(&project);
+                    }
+                }
                 Event::WatchedFilesChanged(batch) => {
                     let paths = || [&batch.created, &batch.modified, &batch.removed].into_iter().flatten().map(|p| slashes(p));
                     for library in env::libraries() {
@@ -1364,7 +1154,6 @@ impl Plugin for Main {
 
 impl Main {
     fn run(&mut self, id: &str, ctx: &Invocation, arg: Option<&str>) -> Result<(), Error> {
-        let project = ctx.project();
         let needed = || ctx.project().ok_or(Error::Failed("No project is open.".into()));
         match (id, arg) {
             ("enable", _) => self.set_enabled(&needed()?, true),
@@ -1373,9 +1162,9 @@ impl Main {
             ("toggle-base", _) => self.toggle(&needed()?, None),
             ("manage", _) => self.manage(&needed()?, ctx),
             ("import-library", _) => self.import_libraries(&needed()?),
-            ("configure", _) => self.configure(project.as_ref()),
+            ("configure", _) => self.configure(),
             ("change-version", name) => self.change_version(&needed()?, name),
-            ("set-up-clasp", _) => self.set_up_clasp(&needed()?),
+            ("set-up-clasp", _) => needed().and_then(|_| self.set_up_clasp()),
             ("retry-versions", _) => {
                 self.reported.clear();
                 request_versions();
@@ -1384,7 +1173,7 @@ impl Main {
             ("optimize-imports", _) => self.optimize_imports(ctx),
             ("open-folder", Some(path)) => host::open_project(path, true),
             ("show-permissions", _) => host::open_permissions(),
-            ("show-settings", _) => host::open_settings(None),
+            ("show-settings", _) => host::open_settings(Some("checks")),
             _ => Err(Error::NotFound(format!("command {id}"))),
         }
     }
@@ -1473,4 +1262,4 @@ impl LanguageFeatures for Main {
     }
 }
 
-register_plugin!(Main, providers, completion_list, language_features);
+register_plugin!(Main, providers, completion_list, language_features, views);

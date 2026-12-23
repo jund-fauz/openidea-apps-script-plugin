@@ -2,6 +2,8 @@ use openidea_plugin::mock::MockHost;
 use openidea_plugin::providers::Providers;
 use openidea_plugin::language_features::LanguageFeatures;
 use openidea_plugin::ProcessOutput;
+use openidea_plugin::views::{ViewEvent, Views};
+use serde_json::{Value, json};
 use openidea_plugin::{ContextValue, Event, NotificationLevel, Plugin, Position, Range, StatusMenuEntry};
 
 use crate::plugin::Main;
@@ -45,10 +47,95 @@ fn event(main: &mut Main, host: &MockHost, event: Event) {
 
 /// Attaches a folder to a library that is already configured, with the given answers.
 fn attach(main: &mut Main, host: &MockHost, name: &str, folder: &str) {
-    for answer in [name, "add", "folder", folder] {
-        host.answer_next_prompt(Some(&[answer]));
+    let mut page = Settings::open(main, host);
+    page.edit(main, host, name);
+    host.answer_next_prompt(Some(&[folder]));
+    let mut library = shown(main, host, "edit-library");
+    library["row"]["entries"] = sent(main, host, "edit-library", "attach-folder", library.clone())["entries"].clone();
+    page.done(main, host, "edit-library", library);
+    page.ok(main, host);
+}
+
+/// Sends a page's message, and returns what the page gets back.
+fn sent(main: &mut Main, host: &MockHost, view: &str, op: &str, mut values: Value) -> Value {
+    let before = host.view_messages().len();
+    values["op"] = json!(op);
+    main.handle(view, ViewEvent::Message(values.to_string()), &host.invocation()).unwrap();
+    let messages = host.view_messages().split_off(before);
+    let answer = messages.iter().rev().find(|(to, _)| to == view);
+    answer.map(|(_, text)| serde_json::from_str(text).unwrap()).unwrap_or_default()
+}
+
+/// The dialog a page was told to draw.
+fn shown(main: &mut Main, host: &MockHost, view: &str) -> Value {
+    assert_eq!(host.revealed_views().last().map(String::as_str), Some(view));
+    sent(main, host, view, "get", json!({}))["dialog"].clone()
+}
+
+/// The settings page, which keeps the changes until OK.
+struct Settings {
+    rows: Vec<Value>,
+    removed: Vec<String>,
+}
+
+impl Settings {
+    fn open(main: &mut Main, host: &MockHost) -> Settings {
+        run(main, host, "configure", None);
+        let content = shown(main, host, "settings");
+        Settings { rows: content["rows"].as_array().unwrap().clone(), removed: Vec::new() }
     }
-    run(main, host, "configure", None);
+
+    fn names(&self) -> Vec<&str> {
+        self.rows.iter().map(|r| r["name"].as_str().unwrap()).collect()
+    }
+
+    fn at(&self, name: &str) -> usize {
+        self.names().iter().position(|n| *n == name).unwrap()
+    }
+
+    /// Opens the dialog of a library.
+    fn edit(&self, main: &mut Main, host: &MockHost, name: &str) {
+        let at = self.at(name);
+        let mut names = self.names();
+        names.remove(at);
+        sent(main, host, "settings", "edit", json!({ "index": at, "row": self.rows[at], "names": names }));
+    }
+
+    /// Presses OK in the dialog of a library.
+    fn done(&mut self, main: &mut Main, host: &MockHost, view: &str, library: Value) {
+        assert_eq!(sent(main, host, view, "done", library)["op"], "close");
+        let (_, text) = host.view_messages().into_iter().rev().find(|(to, _)| to == "settings").unwrap();
+        let message: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(message["op"], "library");
+        match message["index"].as_u64() {
+            Some(at) => self.rows[at as usize] = message["row"].clone(),
+            None => self.rows.push(message["row"].clone()),
+        }
+    }
+
+    fn rename(&mut self, main: &mut Main, host: &MockHost, old: &str, new: &str) {
+        self.edit(main, host, old);
+        let mut library = shown(main, host, "edit-library");
+        library["row"]["name"] = json!(new);
+        self.done(main, host, "edit-library", library);
+    }
+
+    fn remove(&mut self, main: &mut Main, host: &MockHost, name: &str) {
+        let at = self.at(name);
+        host.answer_next_prompt(Some(&["true"]));
+        let answer = sent(main, host, "settings", "remove", json!({ "index": at, "row": self.rows[at] }));
+        assert_eq!(answer, json!({ "op": "removed", "index": at }));
+        let gone = self.rows.remove(at);
+        self.removed.extend(gone["from"].as_str().map(str::to_owned));
+    }
+
+    fn save(&self, main: &mut Main, host: &MockHost) -> Value {
+        sent(main, host, "settings", "save", json!({ "rows": self.rows, "removed": self.removed }))
+    }
+
+    fn ok(&self, main: &mut Main, host: &MockHost) {
+        assert_eq!(self.save(main, host), json!({ "op": "close" }));
+    }
 }
 
 fn configured(json: &str) {
@@ -222,15 +309,22 @@ fn a_library_outside_open_projects_can_be_opened() {
 fn libraries_are_renamed_and_removed_everywhere() {
     let host = host();
     let mut main = enabled(&host);
-    for answer in ["MASTER", "rename", "@types/google-apps-script", "MAIN"] {
-        host.answer_next_prompt(Some(&[answer]));
-    }
-    run(&mut main, &host, "configure", None);
+    let mut page = Settings::open(&mut main, &host);
+    page.edit(&mut main, &host, "MASTER");
+    let mut library = shown(&mut main, &host, "edit-library");
+    library["row"]["name"] = json!("@types/google-apps-script");
+    let answer = sent(&mut main, &host, "edit-library", "done", library.clone());
+    assert_eq!(answer, json!({ "op": "problem", "text": "'@types/google-apps-script' is reserved as the base Apps Script types library." }));
+    library["row"]["name"] = json!(" MAIN ");
+    page.done(&mut main, &host, "edit-library", library);
+    // nothing is saved before OK
+    assert!(host.storage()["libraries"].contains("MASTER"));
+    page.ok(&mut main, &host);
     assert!(host.status_items()["environment"].tooltip.as_ref().unwrap().contains("Active: @types/google-apps-script (from node_modules), MAIN"));
-    for answer in ["MAIN", "remove", "true"] {
-        host.answer_next_prompt(Some(&[answer]));
-    }
-    run(&mut main, &host, "configure", None);
+    let mut page = Settings::open(&mut main, &host);
+    page.remove(&mut main, &host, "MAIN");
+    assert_eq!(host.status_items()["environment"].text, "GAS: ON (2)");
+    page.ok(&mut main, &host);
     assert_eq!(host.status_items()["environment"].text, "GAS: ON");
     assert_eq!(host.storage()["libraries"], "[]");
 }
@@ -613,10 +707,9 @@ fn a_removed_library_stays_away_until_it_is_imported() {
     with_clasp(&host);
     let mut main = Main::default();
     run(&mut main, &host, "enable", None);
-    for answer in ["MASTER", "remove", "true"] {
-        host.answer_next_prompt(Some(&[answer]));
-    }
-    run(&mut main, &host, "configure", None);
+    let mut page = Settings::open(&mut main, &host);
+    page.remove(&mut main, &host, "MASTER");
+    page.ok(&mut main, &host);
     change_manifest(&mut main, &host, &MANIFEST.replace("57", "58"));
     assert_eq!(active(&host), "@types/google-apps-script (from node_modules)");
     assert_eq!(host.storage()["libraries"], "[]");
@@ -664,4 +757,309 @@ fn a_refusal_to_run_node_is_said_once() {
     let told = host.notifications().iter().filter(|n| n.title == "Apps Script types are not checked").count();
     assert_eq!(told, 1);
     assert!(said(&host, "Apps Script types are not checked", "not allowed to run Node.js"));
+}
+
+// The dialogs
+
+fn stored() -> Vec<crate::environment::LibraryConfig> {
+    crate::environment::libraries()
+}
+
+#[test]
+fn the_settings_show_the_project_and_its_libraries() {
+    let host = host();
+    with_clasp(&host);
+    let mut main = enabled(&host);
+    download(&mut main, &host);
+    run(&mut main, &host, "configure", None);
+    let content = shown(&mut main, &host, "settings");
+    let base = "@types/google-apps-script (from node_modules)";
+    assert_eq!(content["project"], json!({ "enabled": true, "active": 2, "base": base }));
+    assert_eq!(content["types"], "On");
+    assert_eq!(content["rows"], json!([{
+        "from": "MASTER", "name": "MASTER", "entries": [{ "path": LIB, "name": "master", "dir": true }],
+        "files": "1 dir", "auto": true, "urls": [], "imported": false, "active": true, "version": "v57",
+    }]));
+}
+
+#[test]
+fn cancelled_dialogs_change_nothing() {
+    let host = host();
+    let mut main = enabled(&host);
+    let before = host.storage();
+    let mut page = Settings::open(&mut main, &host);
+    page.rename(&mut main, &host, "MASTER", "MAIN");
+    page.remove(&mut main, &host, "MAIN");
+    sent(&mut main, &host, "settings", "add", json!({ "names": page.names() }));
+    for view in ["add-library", "settings"] {
+        let closed = ViewEvent::Other { kind: "closed".into(), data: "null".into() };
+        main.handle(view, closed, &host.invocation()).unwrap();
+    }
+    assert_eq!(host.storage(), before);
+    assert_eq!(Settings::open(&mut main, &host).names(), ["MASTER"]);
+    // a page that is still open after its dialog is gone has nothing to show
+    assert_eq!(sent(&mut main, &host, "add-library", "get", json!({}))["op"], "close");
+}
+
+#[test]
+fn a_dismissed_question_keeps_the_library() {
+    let host = host();
+    let mut main = enabled(&host);
+    let page = Settings::open(&mut main, &host);
+    host.answer_next_prompt(None);
+    assert_eq!(sent(&mut main, &host, "settings", "remove", json!({ "index": 0, "row": page.rows[0] })), Value::Null);
+}
+
+#[test]
+fn a_library_is_added_with_its_files_and_urls() {
+    let host = host();
+    let mut main = enabled(&host);
+    let mut page = Settings::open(&mut main, &host);
+    sent(&mut main, &host, "settings", "add", json!({ "names": page.names() }));
+    let mut library = shown(&mut main, &host, "add-library");
+    assert_eq!(library["row"]["auto"], true);
+    let problem = |main: &mut Main, library: &Value| sent(main, &host, "add-library", "done", library.clone())["text"].clone();
+    assert_eq!(problem(&mut main, &library), "Library name cannot be empty.");
+    library["row"]["name"] = json!("MASTER");
+    assert_eq!(problem(&mut main, &library), "A library named 'MASTER' is already configured.");
+    library["row"]["name"] = json!("a b");
+    assert_eq!(problem(&mut main, &library), "'a b' is not a JavaScript name. Use the library's identifier in the script, such as MASTER.");
+    library["row"]["name"] = json!("OTHER");
+    assert_eq!(problem(&mut main, &library), "Attach at least one file or directory.");
+
+    // folders come first, and nothing is attached twice
+    for (op, path) in [
+        ("attach-file", "/work/other/b.js"),
+        ("attach-file", "/work/other/A.d.ts"),
+        ("attach-folder", "/work/other/src"),
+        ("attach-file", "/work/other/b.js"),
+    ] {
+        host.answer_next_prompt(Some(&[path]));
+        library["row"]["entries"] = sent(&mut main, &host, "add-library", op, library.clone())["entries"].clone();
+    }
+    let names: Vec<_> = library["row"]["entries"].as_array().unwrap().iter().map(|e| e["name"].clone()).collect();
+    assert_eq!(names, ["src", "A.d.ts", "b.js"]);
+    // another kind of file is refused
+    for path in ["/work/other/notes.txt", "/work/other/types.ts"] {
+        host.answer_next_prompt(Some(&[path]));
+        assert_eq!(sent(&mut main, &host, "add-library", "attach-file", library.clone()), Value::Null);
+        assert_eq!(host.message_calls().last().unwrap().body, "Choose a .js, .gs or .d.ts file.");
+    }
+    assert_eq!(sent(&mut main, &host, "add-library", "check", library.clone()), json!({ "op": "problem", "text": null }));
+
+    // asks again until it is a URL
+    for answer in ["a.test", " https://a.test "] {
+        host.answer_next_prompt(Some(&[answer]));
+    }
+    let answer = sent(&mut main, &host, "add-library", "add-url", json!({ "urls": [] }));
+    assert_eq!(answer["urls"], json!(["https://a.test"]));
+    host.answer_next_prompt(Some(&["http://b.test"]));
+    let answer = sent(&mut main, &host, "add-library", "edit-url", json!({ "urls": answer["urls"], "index": 0 }));
+    assert_eq!(answer["urls"], json!(["http://b.test"]));
+    host.answer_next_prompt(Some(&[" "]));
+    assert_eq!(sent(&mut main, &host, "add-library", "edit-url", answer.clone()), Value::Null);
+    sent(&mut main, &host, "add-library", "open", json!({ "text": "http://b.test" }));
+    assert_eq!(host.opened_urls(), ["http://b.test"]);
+
+    library["row"]["urls"] = answer["urls"].clone();
+    page.done(&mut main, &host, "add-library", library);
+    assert_eq!(page.rows[1]["files"], "1 dir, 2 files");
+    assert_eq!(page.rows[1]["version"], "Own files");
+    assert_eq!(stored().len(), 1);
+    page.ok(&mut main, &host);
+    let added = stored()[1].clone();
+    assert_eq!((added.name.as_str(), added.auto_enable), ("OTHER", true));
+    assert_eq!(added.paths, ["/work/other/src", "/work/other/A.d.ts", "/work/other/b.js"]);
+    assert_eq!(added.doc_urls, ["http://b.test"]);
+    // as in the JetBrains plugin, it is switched on with the environment or in the menu
+    assert_eq!(active(&host), MASTER_ONLY);
+}
+
+#[test]
+fn files_are_detached_and_auto_enable_is_switched() {
+    let host = host();
+    let mut main = enabled(&host);
+    let mut page = Settings::open(&mut main, &host);
+    page.edit(&mut main, &host, "MASTER");
+    let mut library = shown(&mut main, &host, "edit-library");
+    let entries = library["row"]["entries"].as_array().unwrap().clone();
+    library["row"]["entries"] = json!([]);
+    let answer = sent(&mut main, &host, "edit-library", "done", library.clone());
+    assert_eq!(answer["text"], "Attach at least one file or directory.");
+    library["row"]["entries"] = json!([{ "path": format!("{LIB}/src/Code.js") }, entries[0]]);
+    page.done(&mut main, &host, "edit-library", library);
+    page.rows[0]["entries"].as_array_mut().unwrap().pop();
+    page.rows[0]["auto"] = json!(false);
+    page.ok(&mut main, &host);
+    assert_eq!(stored()[0].paths, [format!("{LIB}/src/Code.js")]);
+    assert!(!stored()[0].auto_enable);
+    assert!(said(&host, "Apps Script library MASTER", "2 functions, classes and constants are available."));
+}
+
+#[test]
+fn only_a_library_clasp_has_needs_no_files() {
+    let host = host();
+    with_clasp(&host);
+    let mut main = Main::default();
+    run(&mut main, &host, "enable", None);
+    let mut page = Settings::open(&mut main, &host);
+    page.edit(&mut main, &host, "MASTER");
+    let library = shown(&mut main, &host, "edit-library");
+    page.done(&mut main, &host, "edit-library", library);
+    assert_eq!(page.rows[0]["files"], "Empty");
+    page.ok(&mut main, &host);
+    assert_eq!(active(&host), MASTER_ONLY);
+}
+
+#[test]
+fn libraries_can_swap_their_names() {
+    let host = host();
+    configured(r#"[{"name":"A","paths":["/a"]},{"name":"B","paths":["/b"]}]"#);
+    openidea_plugin::host::storage::set("project:/other", r#"{"enabled":true,"active":["A"]}"#).unwrap();
+    let mut main = Main::default();
+    let mut page = Settings::open(&mut main, &host);
+    for (from, to) in [("A", "C"), ("B", "A"), ("C", "B")] {
+        page.rename(&mut main, &host, from, to);
+    }
+    page.ok(&mut main, &host);
+    let saved: Vec<_> = stored().into_iter().map(|l| (l.name, l.paths[0].clone())).collect();
+    assert_eq!(saved, [("B".to_owned(), "/a".to_owned()), ("A".to_owned(), "/b".to_owned())]);
+    assert_eq!(crate::environment::project_config("/other").active, ["B"]);
+}
+
+#[test]
+fn what_changed_while_the_settings_were_open_is_kept() {
+    let host = host();
+    let mut main = enabled(&host);
+    let mut page = Settings::open(&mut main, &host);
+    page.rename(&mut main, &host, "MASTER", "MAIN");
+    // the manifest of a project brought another library
+    configured(&format!(r#"[{{"name":"MASTER","paths":["{LIB}"],"auto_enable":true}},{{"name":"NEW"}}]"#));
+    page.ok(&mut main, &host);
+    assert_eq!(stored().iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["MAIN", "NEW"]);
+
+    let mut page = Settings::open(&mut main, &host);
+    page.rename(&mut main, &host, "MAIN", "LATER");
+    configured(&format!(r#"[{{"name":"MAIN","paths":["{LIB}"]}},{{"name":"LATER"}}]"#));
+    let before = host.storage();
+    let answer = page.save(&mut main, &host);
+    assert_eq!(answer, json!({ "op": "problem", "text": "A library named 'LATER' is already configured." }));
+    assert_eq!(host.storage(), before);
+}
+
+#[test]
+fn the_environment_is_switched_in_the_settings() {
+    let host = host();
+    let mut main = enabled(&host);
+    let mut page = Settings::open(&mut main, &host);
+    page.rename(&mut main, &host, "MASTER", "MAIN");
+    let values = json!({ "rows": page.rows, "removed": [] });
+    let answer = sent(&mut main, &host, "settings", "toggle", values);
+    // the changes are saved first
+    assert_eq!(stored()[0].name, "MAIN");
+    assert_eq!(answer["dialog"]["project"]["enabled"], false);
+    assert_eq!(host.status_items()["environment"].text, "GAS: OFF");
+    let answer = sent(&mut main, &host, "settings", "toggle", json!({ "rows": answer["dialog"]["rows"] }));
+    assert_eq!(answer["dialog"]["project"]["active"], 2);
+    assert_eq!(host.status_items()["environment"].text, "GAS: ON (2)");
+}
+
+#[test]
+fn existing_libraries_are_imported_from_the_manifest() {
+    let host = host();
+    let mut main = Main::default();
+    let import = |main: &mut Main, names: Value| sent(main, &host, "settings", "import", json!({ "names": names }));
+    assert_eq!(import(&mut main, json!([]))["text"], "The project has no appsscript.json to import libraries from.");
+    with_clasp(&host);
+    run(&mut main, &host, "enable", None);
+    let mut page = Settings::open(&mut main, &host);
+    page.remove(&mut main, &host, "MASTER");
+    page.ok(&mut main, &host);
+    assert!(stored().is_empty());
+
+    let page = Settings::open(&mut main, &host);
+    import(&mut main, json!(page.names()));
+    let rows = shown(&mut main, &host, "import-libraries")["rows"].clone();
+    assert_eq!((&rows[0]["name"], &rows[0]["version"]), (&json!("MASTER"), &json!("v57, not loaded")));
+    assert_eq!(sent(&mut main, &host, "import-libraries", "imported", json!({ "rows": rows, "auto": true }))["op"], "close");
+    let messages = host.view_messages();
+    let (_, text) = messages.iter().rev().find(|(to, _)| to == "settings").unwrap();
+    let message: Value = serde_json::from_str(text).unwrap();
+    assert_eq!(message["op"], "libraries");
+    assert!(stored().is_empty());
+    Settings { rows: message["rows"].as_array().unwrap().clone(), removed: Vec::new() }.ok(&mut main, &host);
+    assert!(stored()[0].auto_enable);
+    assert_eq!(active(&host), MASTER_ONLY);
+
+    assert_eq!(import(&mut main, json!(["MASTER"])), Value::Null);
+    assert_eq!(host.message_calls().last().unwrap().body, "No unmanaged libraries were found in appsscript.json.");
+}
+
+#[test]
+fn settings_work_without_a_project() {
+    let host = host();
+    let mut main = Main::default();
+    configured(r#"[{"name":"MASTER","paths":["/work/master"]}]"#);
+    host.set_project_root(None);
+    let mut page = Settings::open(&mut main, &host);
+    page.rename(&mut main, &host, "MASTER", "MAIN");
+    page.ok(&mut main, &host);
+    assert_eq!(stored()[0].name, "MAIN");
+    assert_eq!(sent(&mut main, &host, "settings", "toggle", json!({}))["text"], "No project is open.");
+}
+
+fn check_clasp(main: &mut Main, host: &MockHost) -> Value {
+    assert_eq!(sent(main, host, "clasp", "check-clasp", json!({})), Value::Null);
+    let timer = host.timers().keys().find(|id| id.starts_with("clasp:")).unwrap().clone();
+    event(main, host, Event::Timer(timer));
+    let (view, text) = host.view_messages().pop().unwrap();
+    assert_eq!(view, "clasp");
+    serde_json::from_str(&text).unwrap()
+}
+
+#[test]
+fn clasp_is_checked_while_its_dialog_stays_open() {
+    let host = host();
+    let answer_with = |version: &'static str, user: &'static str| {
+        host.on_process("clasp", move |args, _| {
+            let stdout = if args[0] == "--version" { version } else { user };
+            Ok(ProcessOutput { status: Some(0), stdout: stdout.into(), stderr: String::new() })
+        });
+    };
+    let mut main = Main::default();
+    run(&mut main, &host, "set-up-clasp", None);
+    let content = shown(&mut main, &host, "clasp");
+    assert_eq!(content, json!({ "kind": "clasp", "install": "npm install -g @google/clasp", "login": "clasp login" }));
+    answer_with("2.4.2", "{}");
+    assert_eq!(check_clasp(&mut main, &host), json!({ "op": "status", "text": "clasp is older than version 3", "ok": false }));
+    answer_with("3.1.0", r#"{"loggedIn":false}"#);
+    assert_eq!(check_clasp(&mut main, &host)["text"], "clasp is not logged in");
+    answer_with("3.1.0", r#"{"loggedIn":true}"#);
+    assert_eq!(check_clasp(&mut main, &host), json!({ "op": "status", "text": "clasp is installed and logged in", "ok": true }));
+    // the libraries are tried again
+    assert!(host.timers().contains_key("versions"));
+
+    let answer = sent(&mut main, &host, "clasp", "copy", json!({ "text": "clasp login" }));
+    assert_eq!((answer["ok"].clone(), host.clipboard().as_deref()), (json!(true), Some("clasp login")));
+    for op in ["node", "api"] {
+        sent(&mut main, &host, "clasp", op, json!({}));
+    }
+    assert_eq!(host.opened_urls(), ["https://nodejs.org/en/download", "https://script.google.com/home/usersettings"]);
+}
+
+#[test]
+fn what_is_not_allowed_is_said_in_the_clasp_dialog() {
+    let host = host_with(&["project.read", "editor.read", "storage", "events", "project.structure"]);
+    let mut main = Main::default();
+    assert_eq!(check_clasp(&mut main, &host)["text"], "the plugin is not allowed to run clasp");
+    let answer = sent(&mut main, &host, "clasp", "copy", json!({ "text": "clasp login" }));
+    assert_eq!((answer["ok"].clone(), host.clipboard()), (json!(false), None));
+}
+
+#[test]
+fn every_dialog_is_declared() {
+    let manifest = include_str!("../../plugin.toml").replace("\r\n", "\n");
+    for view in ["settings", "add-library", "edit-library", "import-libraries", "clasp"] {
+        assert!(manifest.contains(&format!("[[contributes.dialogs]]\nid = \"{view}\"\n")), "{view}");
+    }
 }

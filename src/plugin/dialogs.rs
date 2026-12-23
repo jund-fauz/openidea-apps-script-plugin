@@ -1,0 +1,464 @@
+//! The dialogs of the JetBrains plugin, as web pages in dialogs of the IDE. One page
+//! (`web/dialog.html`) draws them all from what the code here says.
+//!
+//! The page keeps what is entered and sends all of it back, so nothing is lost when the IDE unloads
+//! an idle plugin, and nothing is saved before OK.
+
+use openidea_plugin::views::{View, ViewEvent, Viewport, Views};
+use openidea_plugin::{Error, FileDialog, FileFilter, Invocation, NotificationLevel, Project, host};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::{API_URL, INSTALL_CLASP, LOG_IN, Main, NODE_URL, key_of, request_versions, root_of};
+use crate::environment::{self as env, LibraryConfig, slashes};
+use crate::typecheck::{self, Mode};
+use crate::versions;
+
+pub const SETTINGS: &str = "settings";
+const CLASP: &str = "clasp";
+const ADD: &str = "add-library";
+const EDIT: &str = "edit-library";
+const IMPORT: &str = "import-libraries";
+/// Starts the timer that checks clasp, which would take too long while the page waits.
+pub const CHECK_CLASP: &str = "clasp:";
+const START_DELAY_MS: u32 = 250;
+const NOT_A_SCRIPT: &str = "Choose a .js, .gs or .d.ts file.";
+
+/// An attached file or folder.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+struct Entry {
+    path: String,
+    name: String,
+    dir: bool,
+}
+
+impl Entry {
+    fn new(path: &str) -> Entry {
+        let name = path.rsplit('/').next().unwrap_or_default().to_owned();
+        Entry { path: path.to_owned(), name, dir: !is_source(path) }
+    }
+}
+
+/// A library as the pages have it. `from` is its saved name, and `active` and `version` are for
+/// display.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+struct Row {
+    from: Option<String>,
+    name: String,
+    entries: Vec<Entry>,
+    files: String,
+    auto: bool,
+    urls: Vec<String>,
+    /// Chosen from `appsscript.json`, so the project uses it.
+    imported: bool,
+    active: bool,
+    version: String,
+}
+
+impl Row {
+    fn config(&self) -> LibraryConfig {
+        LibraryConfig {
+            name: self.name.trim().to_owned(),
+            paths: self.entries.iter().map(|e| e.path.clone()).collect(),
+            auto_enable: self.auto,
+            doc_urls: self.urls.clone(),
+            doc_url: String::new(),
+        }
+    }
+}
+
+/// What a page sends. Which fields are there depends on `op`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct Message {
+    op: String,
+    rows: Vec<Row>,
+    row: Row,
+    index: Option<usize>,
+    names: Vec<String>,
+    removed: Vec<String>,
+    urls: Vec<String>,
+    text: String,
+    auto: bool,
+}
+
+fn is_source(path: &str) -> bool {
+    env::is_script(path) || path.ends_with(".d.ts")
+}
+
+/// Such as `1 dir, 2 files`.
+fn count(entries: &[Entry]) -> String {
+    let dirs = entries.iter().filter(|e| e.dir).count();
+    let part = |n: usize, what: &str| (n > 0).then(|| format!("{n} {what}{}", if n == 1 { "" } else { "s" }));
+    let parts: Vec<_> = [part(dirs, "dir"), part(entries.len() - dirs, "file")].into_iter().flatten().collect();
+    if parts.is_empty() { "Empty".into() } else { parts.join(", ") }
+}
+
+fn post(view: &str, message: &Value) {
+    let _ = host::post_view_message(view, &message.to_string());
+}
+
+/// Asks until the URL is one or the dialog is dismissed. An empty answer changes nothing.
+fn ask_url(prompt: &str, initial: &str) -> Result<Option<String>, Error> {
+    let mut prompt = prompt.to_owned();
+    let mut value = initial.to_owned();
+    loop {
+        let Some(answer) = host::input(&prompt, Some(&value))? else { return Ok(None) };
+        answer.trim().clone_into(&mut value);
+        if value.is_empty() {
+            return Ok(None);
+        }
+        if value.starts_with("https://") || value.starts_with("http://") {
+            return Ok(Some(value));
+        }
+        prompt = "The documentation URL must start with https:// or http://.".into();
+    }
+}
+
+/// The libraries with the rows in place of the saved ones they came from. Libraries added while the
+/// dialog was open stay.
+fn merge(saved: &[LibraryConfig], rows: &[Row], removed: &[String]) -> Vec<LibraryConfig> {
+    let is_known = |name: &String| removed.contains(name) || rows.iter().any(|r| r.from.as_ref() == Some(name));
+    let others = saved.iter().filter(|l| !is_known(&l.name)).cloned();
+    rows.iter().map(Row::config).chain(others).collect()
+}
+
+/// Renames libraries in every project. They may swap their names.
+fn rename_in_projects(renamed: &[(String, String)]) -> Result<(), Error> {
+    // no library can have such a name
+    let parked = |at: usize| format!("@{at}");
+    for (at, (old, _)) in renamed.iter().enumerate() {
+        env::replace_in_projects(old, Some(&parked(at)))?;
+    }
+    for (at, (_, new)) in renamed.iter().enumerate() {
+        env::replace_in_projects(&parked(at), Some(new))?;
+    }
+    Ok(())
+}
+
+impl Main {
+    /// Opens the settings: the project's status, and the table of libraries.
+    pub(super) fn configure(&mut self) -> Result<(), Error> {
+        host::reveal_view(SETTINGS)
+    }
+
+    /// Opens the steps that install clasp and log in to it, and checks the result.
+    pub(super) fn set_up_clasp(&mut self) -> Result<(), Error> {
+        host::reveal_view(CLASP)
+    }
+
+    /// Opens a dialog that is about something the settings page sent.
+    fn open_with(&mut self, root: &str, view: &'static str, content: Value) -> Result<(), Error> {
+        self.dialogs.insert((root.to_owned(), view), content);
+        host::reveal_view(view)
+    }
+
+    fn row(&self, root: &str, config: &LibraryConfig, from: Option<String>, active: &[String]) -> Row {
+        let entries: Vec<_> = config.paths.iter().map(|p| Entry::new(p)).collect();
+        let shown = from.as_ref().unwrap_or(&config.name);
+        Row {
+            active: from.as_ref().is_some_and(|n| active.contains(n)),
+            version: self.version_text(root, shown).unwrap_or_else(|| "Own files".into()),
+            name: config.name.clone(),
+            files: count(&entries),
+            entries,
+            auto: config.auto_enable,
+            urls: config.doc_urls.clone(),
+            imported: false,
+            from,
+        }
+    }
+
+    /// What the settings show. Without a project, only the libraries.
+    fn settings_content(&self, project: Option<&Project>) -> Value {
+        let root = project.and_then(|p| root_of(p).ok()).unwrap_or_default();
+        let config = env::project_config(&root);
+        let rows = env::libraries().into_iter().map(|l| self.row(&root, &l, Some(l.name.clone()), &config.active));
+        let types = match typecheck::mode() {
+            Mode::Off => "Off",
+            Mode::On => "On",
+            Mode::Strict => "Strict (every parameter needs a type, null and undefined are checked)",
+        };
+        json!({
+            "kind": SETTINGS,
+            "project": project.map(|p| json!({
+                "enabled": config.enabled,
+                "active": self.active_labels(p, &root, &config).len(),
+                "base": env::base_label(p),
+            })),
+            "types": types,
+            "rows": rows.collect::<Vec<_>>(),
+        })
+    }
+
+    /// Why a library can't be saved like this, next to libraries with the other `names`.
+    fn row_problem(&self, row: &Row, names: &[String]) -> Option<String> {
+        let name = row.name.trim();
+        let others: Vec<_> = names.iter().map(|n| LibraryConfig { name: n.clone(), ..LibraryConfig::default() }).collect();
+        if let Some(problem) = env::name_problem(name, None, &others) {
+            return Some(problem);
+        }
+        // clasp has the files of the ones an appsscript.json lists
+        let is_listed = self.manifests.values().flatten().any(|d| d.name == name)
+            || env::libraries().iter().any(|l| Some(&l.name) == row.from.as_ref() && l.paths.is_empty());
+        (row.entries.is_empty() && !is_listed).then(|| "Attach at least one file or directory.".into())
+    }
+
+    /// Saves the libraries of the settings, and updates the projects.
+    fn save_rows(&mut self, project: Option<&Project>, rows: &[Row], removed: &[String]) -> Result<(), Error> {
+        let saved = env::libraries();
+        let all = merge(&saved, rows, removed);
+        for (at, row) in rows.iter().enumerate() {
+            let old = saved.iter().find(|l| Some(&l.name) == row.from.as_ref());
+            if old.is_none_or(|l| *l != row.config()) {
+                let others = all.iter().enumerate().filter(|(i, _)| *i != at).map(|(_, l)| l.name.clone());
+                if let Some(problem) = self.row_problem(row, &others.collect::<Vec<_>>()) {
+                    return Err(Error::Invalid(problem));
+                }
+            }
+        }
+        let imported: Vec<String> = rows.iter().filter(|r| r.imported).map(|r| r.config().name).collect();
+        if all == saved && imported.is_empty() {
+            return Ok(());
+        }
+        let _task = host::begin_task("Saving Apps Script libraries", false);
+        env::save_libraries(&all)?;
+        for name in removed.iter().filter(|n| saved.iter().any(|l| l.name == **n)) {
+            env::replace_in_projects(name, None)?;
+            self.forget(name);
+        }
+        let is_renamed = |r: &Row| Some((r.from.clone()?, r.config().name)).filter(|(old, new)| old != new);
+        let renamed: Vec<_> = rows.iter().filter_map(is_renamed).collect();
+        rename_in_projects(&renamed)?;
+        for (old, _) in &renamed {
+            self.forget(old);
+        }
+        if let Some(root) = project.and_then(|p| root_of(p).ok()).filter(|_| !imported.is_empty()) {
+            let mut config = env::project_config(&root);
+            config.imported.retain(|n| !imported.contains(n));
+            env::save_project(&root, &config)?;
+        }
+        for row in rows {
+            let config = row.config();
+            let old = saved.iter().find(|l| Some(&l.name) == row.from.as_ref());
+            if old.is_none_or(|l| l.name != config.name || l.paths != config.paths) {
+                self.reload_library(&config.name);
+            }
+        }
+        self.load_all();
+        request_versions();
+        if let Some(project) = project {
+            self.show_status(project);
+            self.watch(project);
+        }
+        Ok(())
+    }
+
+    /// The libraries of the project's `appsscript.json` that aren't in the settings yet.
+    fn importable(&self, project: &Project, names: &[String]) -> Result<Vec<Row>, Error> {
+        let Some((path, text)) = versions::read_manifest(project) else {
+            return Err(Error::Invalid("The project has no appsscript.json to import libraries from.".into()));
+        };
+        if !versions::is_valid(&text) {
+            return Err(Error::Invalid(format!("{path} is not valid JSON.")));
+        }
+        let root = root_of(project)?;
+        let new = versions::parse(&text).into_iter().filter(|d| !names.contains(&d.name));
+        let new = new.filter(|d| env::name_problem(&d.name, None, &[]).is_none());
+        let row = |name: String| {
+            let row = self.row(&root, &LibraryConfig { name, ..LibraryConfig::default() }, None, &[]);
+            Row { imported: true, ..row }
+        };
+        Ok(new.map(|d| row(d.name)).collect())
+    }
+
+    /// Lets the user choose a file or folder, and adds it to the entries: folders first, by name.
+    fn attach(&self, project: Option<&Project>, folder: bool, mut entries: Vec<Entry>) -> Result<Option<Vec<Entry>>, Error> {
+        let path = if folder {
+            let root = project.and_then(|p| p.root().ok());
+            host::pick_directory("Attach Library Directories", root.as_deref())?
+        } else {
+            let extensions = ["js", "gs", "mjs", "cjs", "ts"].map(String::from).into();
+            let filters = vec![FileFilter { name: "Apps Script library files".into(), extensions }];
+            host::pick_file("Attach Library Files", &FileDialog { filters, ..FileDialog::default() })?
+        };
+        let Some(path) = path.map(|p| slashes(&p)) else { return Ok(None) };
+        if !folder && !is_source(&path) {
+            host::message(NotificationLevel::Warning, "Attach Library Files", NOT_A_SCRIPT)?;
+            return Ok(None);
+        }
+        if entries.iter().all(|e| e.path != path) {
+            entries.push(Entry::new(&path));
+        }
+        entries.sort_by_key(|e| (!e.dir, e.name.to_lowercase()));
+        Ok(Some(entries))
+    }
+
+    /// Runs what a page asks for.
+    fn answer(&mut self, view: &str, message: Message, ctx: &Invocation) -> Result<(), Error> {
+        let project = ctx.project();
+        let project = project.as_ref();
+        let root = project.and_then(|p| root_of(p).ok()).unwrap_or_default();
+        let needed = || project.ok_or(Error::Failed("No project is open.".into()));
+        let close = || post(view, &json!({ "op": "close" }));
+        match message.op.as_str() {
+            "get" => {
+                let content = match view {
+                    SETTINGS => Some(self.settings_content(project)),
+                    CLASP => Some(json!({ "kind": CLASP, "install": INSTALL_CLASP, "login": LOG_IN })),
+                    _ => self.dialogs.iter().find(|((r, v), _)| *r == root && *v == view).map(|(_, c)| c.clone()),
+                };
+                match content {
+                    Some(content) => post(view, &json!({ "op": "show", "dialog": content })),
+                    // nothing to show after the plugin was reloaded
+                    None => close(),
+                }
+            }
+            // Settings
+            "save" => {
+                self.save_rows(project, &message.rows, &message.removed)?;
+                close();
+            }
+            "toggle" => {
+                let project = needed()?;
+                self.save_rows(Some(project), &message.rows, &message.removed)?;
+                let done = self.set_enabled(project, !env::project_config(&root).enabled);
+                self.watch(project);
+                // the libraries are saved now, also when switching failed
+                post(view, &json!({ "op": "show", "dialog": self.settings_content(Some(project)) }));
+                done?;
+            }
+            "add" => {
+                let row = Row { auto: true, ..Row::default() };
+                self.open_with(&root, ADD, json!({ "kind": "library", "row": row, "names": message.names }))?;
+            }
+            "edit" => {
+                let content = json!({
+                    "kind": "library", "row": message.row, "index": message.index, "names": message.names,
+                });
+                self.open_with(&root, EDIT, content)?;
+            }
+            "import" => {
+                let rows = self.importable(needed()?, &message.names)?;
+                if rows.is_empty() {
+                    let body = "No unmanaged libraries were found in appsscript.json.";
+                    return host::message(NotificationLevel::Info, "Import Existing Libraries", body);
+                }
+                self.open_with(&root, IMPORT, json!({ "kind": "import", "rows": rows }))?;
+            }
+            "remove" => {
+                let body = format!(
+                    "Remove '{}' from Apps Script Environment?\n\nIt is removed from every project. Its files stay where they are.",
+                    message.row.name
+                );
+                if host::confirm("Remove Apps Script Library", &body)? {
+                    post(view, &json!({ "op": "removed", "index": message.index }));
+                }
+            }
+            "clasp" => self.set_up_clasp()?,
+            "checks" => host::open_settings(Some("checks"))?,
+            // A library
+            "attach-file" | "attach-folder" => {
+                if let Some(entries) = self.attach(project, message.op == "attach-folder", message.row.entries)? {
+                    post(view, &json!({ "op": "entries", "entries": entries }));
+                }
+            }
+            "add-url" => {
+                if let Some(url) = ask_url("Enter documentation URL:", "")? {
+                    let mut urls = message.urls;
+                    if !urls.contains(&url) {
+                        urls.push(url);
+                    }
+                    post(view, &json!({ "op": "urls", "urls": urls }));
+                }
+            }
+            "edit-url" => {
+                let mut urls = message.urls;
+                if let Some(old) = message.index.and_then(|at| urls.get_mut(at))
+                    && let Some(url) = ask_url("Edit documentation URL:", old)?
+                {
+                    *old = url;
+                    post(view, &json!({ "op": "urls", "urls": urls }));
+                }
+            }
+            "check" | "done" => {
+                let problem = self.row_problem(&message.row, &message.names);
+                if message.op == "done" && problem.is_none() {
+                    let active = env::project_config(&root).active;
+                    let row = self.row(&root, &message.row.config(), message.row.from.clone(), &active);
+                    let row = Row { imported: message.row.imported, ..row };
+                    post(SETTINGS, &json!({ "op": "library", "index": message.index, "row": row }));
+                    close();
+                } else {
+                    post(view, &json!({ "op": "problem", "text": problem }));
+                }
+            }
+            "imported" => {
+                let rows: Vec<_> = message.rows.into_iter().map(|r| Row { auto: message.auto, ..r }).collect();
+                post(SETTINGS, &json!({ "op": "libraries", "rows": rows }));
+                close();
+            }
+            // clasp
+            "check-clasp" => {
+                needed()?;
+                host::schedule(&format!("{CHECK_CLASP}{}", key_of(&root)), START_DELAY_MS)?;
+            }
+            "copy" => {
+                let is_copied = host::copy_to_clipboard(&message.text).is_ok();
+                post(view, &json!({ "op": "copied", "text": message.text, "ok": is_copied }));
+            }
+            "permissions" => host::open_permissions()?,
+            "node" => host::open_url(NODE_URL)?,
+            "api" => host::open_url(API_URL)?,
+            "open" => host::open_url(&message.text)?,
+            other => return Err(Error::NotFound(format!("message {other}"))),
+        }
+        Ok(())
+    }
+
+    /// Checks clasp and shows the result in the setup dialog.
+    pub(super) fn check_clasp(&mut self, project: &Project) {
+        let state = {
+            let _task = host::begin_task("Checking clasp", false);
+            versions::check_setup(project)
+        };
+        let text = match &state {
+            Ok(()) => {
+                self.reported.clear();
+                request_versions();
+                "clasp is installed and logged in"
+            }
+            Err(problem) => problem.text(),
+        };
+        post(CLASP, &json!({ "op": "status", "text": text, "ok": state.is_ok() }));
+    }
+}
+
+impl Views for Main {
+    fn render(&mut self, view: &str, _viewport: Option<Viewport>, _ctx: &Invocation) -> Result<View, Error> {
+        // every view is a web page
+        Err(Error::NotFound(view.into()))
+    }
+
+    fn handle(&mut self, view: &str, event: ViewEvent, ctx: &Invocation) -> Result<(), Error> {
+        if event.closed() {
+            let root = ctx.project().and_then(|p| root_of(&p).ok()).unwrap_or_default();
+            self.dialogs.retain(|(r, v), _| *r != root || *v != view);
+            return Ok(());
+        }
+        let ViewEvent::Message(text) = event else { return Ok(()) };
+        if let Some(project) = &ctx.project() {
+            // the plugin may have been unloaded since the dialog was opened
+            self.load_once(project);
+        }
+        let done = serde_json::from_str(&text).map_err(|e| Error::Invalid(e.to_string()));
+        match done.and_then(|message| self.answer(view, message, ctx)) {
+            Ok(()) | Err(Error::Cancelled) => {}
+            Err(Error::Invalid(text)) => post(view, &json!({ "op": "problem", "text": text })),
+            Err(e) => post(view, &json!({ "op": "problem", "text": e.to_string() })),
+        }
+        Ok(())
+    }
+}
