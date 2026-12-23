@@ -35,3 +35,6 @@
 - **Ikon item status bar tidak bisa diganti saat jalan.** Deklarasikan satu item per keadaan dan sembunyikan yang lain. Menunya paling banyak 64 entri.
 - **Event view hanya punya 5 detik.** Pekerjaan lama butuh `begin_task` atau timer.
 - **Teks yang bersebelahan di grid CSS menyatu jadi satu sel.** Bungkus dengan `span`.
+- **`host::setting` mengembalikan `None` untuk kunci yang tidak ada di schema.** Nilai setelan yang dihapus tidak bisa dipindahkan di versi yang sama.
+- **Host tidak menggabungkan baris completion plugin dan tsserver.** Jangan tawarkan apa yang sudah ditawarkan tsserver.
+- **TypeScript mengabaikan komentar JSDoc yang ada setelah kode di baris yang sama.**

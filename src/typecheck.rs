@@ -20,19 +20,25 @@ const MAX_FAILURES: u32 = 3;
 /// How often the timer may find no answer: about a minute.
 const MAX_WAITS: u32 = 240;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+const MODE: &str = "type-check";
+
+/// Chosen in the plugin's own dialog for all projects, as a plugin can't change its settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Mode {
     Off,
+    #[default]
     On,
     Strict,
 }
 
 pub fn mode() -> Mode {
-    match host::setting_string("type-check").as_deref() {
-        Some("off") => Mode::Off,
-        Some("strict") => Mode::Strict,
-        _ => Mode::On,
-    }
+    let saved = host::storage::get(MODE).ok().flatten();
+    saved.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+}
+
+pub fn set_mode(mode: Mode) -> Result<(), Error> {
+    host::storage::set(MODE, &serde_json::to_string(&mode).map_err(|e| Error::Failed(e.to_string()))?)
 }
 
 #[derive(Debug, Serialize)]

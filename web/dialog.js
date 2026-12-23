@@ -126,7 +126,11 @@ function table({ label, columns, header = true, items, cells, empty, multiple = 
     note.hidden = items.length > 0;
     chosen = new Set();
     at = -1;
-    if (selected >= 0 && selected < items.length) choose(selected);
+    if (Array.isArray(selected)) {
+      chosen = new Set(selected);
+      at = selected.at(-1) ?? -1;
+      mark();
+    } else if (selected >= 0 && selected < items.length) choose(selected);
     else mark();
   };
   node.addEventListener("keydown", (e) => {
@@ -144,6 +148,9 @@ function table({ label, columns, header = true, items, cells, empty, multiple = 
   set(items);
   return { node, set, all: () => [...chosen].sort((a, b) => a - b), get: () => (chosen.size === 1 ? [...chosen][0] : -1) };
 }
+
+/** How many rows of a tree are drawn at most. */
+const SHOWN = 1000;
 
 /** A small menu below a toolbar button. */
 function menu(owner, entries) {
@@ -184,10 +191,21 @@ const dialogs = {
     // The saved names of the libraries that are gone
     const removed = [];
     const names = (but = -1) => rows.filter((_, i) => i !== but).map((r) => r.name);
-    const everything = () => ({ rows, removed });
+    const everything = () => ({ rows, removed, types: mode.value });
+    const mode = el(
+      "select",
+      { "aria-label": "TypeScript type checking", on: { change: () => changed() } },
+      el("option", { value: "off", textContent: "Off" }),
+      el("option", { value: "on", textContent: "On" }),
+      el("option", { value: "strict", textContent: "Strict (every parameter needs a type, null and undefined are checked)" }),
+    );
+    mode.value = types;
+    const saved = JSON.stringify(everything());
+    const apply = button("Apply", () => wait("apply"), { disabled: true });
+    const changed = () => (apply.disabled = JSON.stringify(everything()) === saved);
     const wait = (op) => {
       problem.textContent = "";
-      primary.disabled = toggle.disabled = true;
+      primary.disabled = toggle.disabled = apply.disabled = true;
       send(op, everything());
     };
 
@@ -223,7 +241,12 @@ const dialogs = {
           checked: r.auto,
           tabIndex: -1,
           "aria-label": `Automatically enable ${r.name}`,
-          on: { change: (e) => (r.auto = e.target.checked) },
+          on: {
+            change: (e) => {
+              r.auto = e.target.checked;
+              changed();
+            },
+          },
         }),
         r.name,
         "Global",
@@ -239,6 +262,7 @@ const dialogs = {
           if (index < 0) return;
           rows[index].auto = !rows[index].auto;
           all.set(rows, index);
+          changed();
         },
         Delete: remove,
       },
@@ -248,19 +272,23 @@ const dialogs = {
         if (index == null) index = rows.push(row) - 1;
         else rows[index] = row;
         all.set(rows, index);
+        changed();
       },
       libraries({ rows: more }) {
         rows.push(...more);
         all.set(rows, rows.length - 1);
+        changed();
       },
       removed({ index }) {
         const [gone] = rows.splice(index, 1);
         if (gone.from != null) removed.push(gone.from);
         all.set(rows);
+        changed();
       },
       problem: () => {
         primary.disabled = false;
         toggle.disabled = !project;
+        changed();
       },
     };
     return [
@@ -273,11 +301,11 @@ const dialogs = {
         "Library versions:",
         row("Taken from appsscript.json, downloaded with clasp", button("Set Up clasp...", () => send("clasp"), { disabled: !project })),
         "TypeScript type checking:",
-        row(types, button("Checks and Hints...", () => send("checks"))),
+        row(mode, button("Checks and Hints...", () => send("checks"))),
       ),
       text("Managed Apps Script Libraries (checked = auto-enable when Apps Script environment is enabled):"),
       el("div", { class: "side fill" }, el("div", { class: "framed fill" }, all.node), el("div", { class: "buttons" }, ...buttons)),
-      ...footer(ok("OK", () => wait("save")), button("Cancel", close)),
+      ...footer(ok("OK", () => wait("save")), button("Cancel", close), apply),
     ];
   },
 
@@ -385,6 +413,154 @@ const dialogs = {
         button("Cancel", close),
       ),
     ];
+  },
+
+  /** The files or folders with sources of the open projects, as a tree with check boxes. */
+  attach({ folder, parent, entries, projects }) {
+    const attached = new Set(entries.map((e) => e.path));
+    const checked = new Set();
+    const open = new Set(projects.map((p) => p.path));
+    const elsewhere = [];
+    const roots = projects.map((p) => {
+      const top = { path: p.path, name: p.name, dir: true, inside: new Map() };
+      for (const file of p.files) {
+        let at = top;
+        const parts = file.split("/");
+        parts.forEach((name, i) => {
+          const dir = i < parts.length - 1;
+          if (!at.inside.has(name)) at.inside.set(name, { path: `${at.path}/${name}`, name, dir, inside: new Map() });
+          at = at.inside.get(name);
+        });
+      }
+      return top;
+    });
+    const sorted = (node) =>
+      [...node.inside.values()].filter((n) => n.dir || !folder).sort((a, b) => b.dir - a.dir || a.name.localeCompare(b.name));
+    const canCheck = (node) => node.dir === folder && !attached.has(node.path);
+
+    /** The rows to show: what is open, or all that match the filter. */
+    const visible = () => {
+      const words = filter.value.trim().toLowerCase();
+      const out = elsewhere.map((node) => ({ node, depth: 0, label: node.path, leaf: true }));
+      const add = (node, depth, top) => {
+        const inside = sorted(node);
+        if (!words) {
+          out.push({ node, depth, label: node.name, leaf: !inside.length });
+          if (open.has(node.path)) for (const child of inside) add(child, depth + 1, top);
+          return;
+        }
+        const label = node === top ? node.name : `${top.name}${node.path.slice(top.path.length)}`;
+        if (node.dir === folder && label.toLowerCase().includes(words)) out.push({ node, depth: 0, label, leaf: true });
+        for (const child of inside) add(child, 0, top);
+      };
+      for (const top of roots) add(top, 0, top);
+      more.hidden = out.length <= SHOWN;
+      return out.slice(0, SHOWN);
+    };
+    let rows = [];
+    const draw = (selected = []) => {
+      rows = visible();
+      list.set(rows, selected);
+      count.textContent = checked.size ? `${checked.size} selected` : "";
+      primary.disabled = !checked.size;
+    };
+    const toggle = (i) => {
+      const { node, leaf } = rows[i];
+      if (leaf) return;
+      if (!open.delete(node.path)) open.add(node.path);
+      draw([i]);
+    };
+    const check = (paths, on) => {
+      for (const path of paths) on ? checked.add(path) : checked.delete(path);
+    };
+    const filter = el("input", {
+      type: "text",
+      placeholder: "Filter",
+      "aria-label": "Filter",
+      spellcheck: false,
+      autofocus: true,
+      on: { input: () => draw() },
+    });
+    const more = text(`Only the first ${SHOWN} are shown; type to filter.`, "grey");
+    const count = el("span", { class: "grey", role: "status" });
+    const step = (on) => () => {
+      const i = list.get();
+      if (i >= 0 && !rows[i].leaf && open.has(rows[i].node.path) !== on) toggle(i);
+    };
+    const list = table({
+      label: folder ? "Directories" : "Files",
+      columns: [["Name"]],
+      header: false,
+      multiple: true,
+      items: [],
+      cells: ({ node, depth, label, leaf }, i) => {
+        const arrow = el("span", {
+          class: "arrow",
+          textContent: leaf ? "" : open.has(node.path) ? "▾" : "▸",
+          on: {
+            mousedown: (e) => {
+              e.stopPropagation();
+              toggle(i);
+            },
+          },
+        });
+        const box =
+          node.dir === folder
+            ? el("input", {
+                type: "checkbox",
+                tabIndex: -1,
+                checked: checked.has(node.path) || attached.has(node.path),
+                disabled: !canCheck(node),
+                "aria-label": label,
+                on: {
+                  change: (e) => {
+                    check([node.path], e.target.checked);
+                    draw([i]);
+                  },
+                },
+              })
+            : null;
+        return [
+          el("span", { class: "node", title: node.path, style: `padding-left: ${depth * 16}px` }, arrow, box, icon(node.dir ? "folder" : "file"), label),
+        ];
+      },
+      empty: folder ? "No open project has a directory with sources" : "No open project has such files",
+      keys: {
+        ArrowRight: step(true),
+        ArrowLeft: step(false),
+        " ": () => {
+          const at = list.all();
+          const paths = at.map((i) => rows[i].node).filter(canCheck).map((n) => n.path);
+          check(paths, !paths.every((p) => checked.has(p)));
+          draw(at);
+        },
+      },
+    });
+    list.node.classList.add("fill");
+    answers = {
+      chosen({ entry }) {
+        if (!attached.has(entry.path)) checked.add(entry.path);
+        if (!elsewhere.some((n) => n.path === entry.path)) elsewhere.unshift({ ...entry, inside: new Map() });
+        filter.value = "";
+        draw([0]);
+      },
+    };
+    const nodes = [
+      text(folder ? "Select directories containing Apps Script library files" : "Select .js, .gs or .d.ts library definition/source files"),
+      row(filter, count),
+      list.node,
+      more,
+      row(
+        button("Browse...", () => send("browse")),
+        text("for those outside the open projects, or ignored by Git", "grey"),
+      ),
+      ...footer(
+        ok("OK", () => send("attached", { parent, row: { entries }, names: [...checked] })),
+        button("Cancel", close),
+      ),
+    ];
+    draw();
+    return nodes;
   },
 
   import({ rows }) {

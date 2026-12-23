@@ -1,7 +1,7 @@
 # 0008: Cek tipe dengan compiler TypeScript di proses Node.js
 
 - **Tanggal:** 2026-12-23
-- **Status:** Diterima
+- **Status:** Diterima; tempat mode disimpan diubah oleh 0011
 - **Melengkapi:** 0001 (sumber kecerdasan JS/TS)
 
 ## Konteks

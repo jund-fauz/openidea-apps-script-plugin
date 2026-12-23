@@ -18,11 +18,13 @@
 | [0006](decisions/0006-library-skrip-lewat-api.md) | Tipe dan library lewat API library skrip, tanpa `jsconfig.json` | Berlaku |
 | [0007](decisions/0007-schema-dari-paket-jsr.md) | Tipe bawaan ditambah schema dari `@jund-fauz/google-apps-script-types` | Berlaku |
 | [0008](decisions/0008-cek-tipe-dengan-compiler-typescript.md) | Cek tipe dengan compiler TypeScript di proses Node.js | Berlaku |
-| [0009](decisions/0009-dialog-halaman-web.md) | Pengaturan, library, dan Set Up clasp menjadi dialog halaman web | Berlaku |
+| [0009](decisions/0009-dialog-halaman-web.md) | Pengaturan, library, dan Set Up clasp menjadi dialog halaman web | Berlaku; dilengkapi oleh 0011 |
 | [0010](decisions/0010-enable-mengikuti-auto-enable.md) | Enable mengikuti pilihan otomatis, dan versi lama dipakai sampai yang baru ada | Berlaku |
+| [0011](decisions/0011-mode-cek-tipe-dan-pemilih-berkas.md) | Mode cek tipe, pemilih banyak berkas, dan Apply di dialog | Berlaku |
+| [0012](decisions/0012-salinan-library-mengikuti-checker.md) | Salinan library untuk language server mengikuti `checker.cjs` | Berlaku |
 
 ## Jurnal
 
-- [2026-12-23](journal/2026-12-23.md): import dari `appsscript.json`, 0.6.0; ikon plugin, 0.7.0; tanpa `jsconfig.json`, 0.8.0; schema dari paket JSR, 0.9.0; cek tipe dengan compiler TypeScript, 0.10.0; dialog, perilaku dan tipe seperti plugin WebStorm, 0.11.0
+- [2026-12-23](journal/2026-12-23.md): import dari `appsscript.json`, 0.6.0; ikon plugin, 0.7.0; tanpa `jsconfig.json`, 0.8.0; schema dari paket JSR, 0.9.0; cek tipe dengan compiler TypeScript, 0.10.0; dialog, perilaku dan tipe seperti plugin WebStorm, 0.11.0; sisa dialog dan tipe, 0.12.0
 - [2026-12-22](journal/2026-12-22.md): versi library, sambungan otomatis, 0.3.0; ID baru, 0.4.0; siap registry, 0.5.0
 - [2026-12-21](journal/2026-12-21.md): port pertama, 0.1.0; tipe dibawa plugin, 0.2.0

@@ -163,7 +163,8 @@ hr {
   grid-column: 2;
 }
 
-.wide > input {
+.wide > input,
+.row > input[aria-label="Filter"] {
   flex: 1;
 }
 
@@ -300,4 +301,24 @@ td svg {
 .menu button:focus {
   outline: none;
   background: var(--openidea-bg-selected);
+}
+
+/* ---- The tree of files ---- */
+
+.node {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  vertical-align: middle;
+}
+
+.node svg {
+  margin: 0;
+  flex: none;
+}
+
+.arrow {
+  width: 12px;
+  text-align: center;
+  color: var(--openidea-fg-muted);
 }

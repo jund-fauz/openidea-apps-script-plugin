@@ -19,7 +19,8 @@ another version, or HEAD, and writes it to `appsscript.json`. The old version is
 Libraries set to **Don't Enable Automatically** stay off when the environment is switched on.
 
 **Configure Apps Script Environment...** (also a button in Settings > Plugins > Apps Script Environment) shows the
-project's status and a table of the libraries. Add, edit, import or remove them there; nothing is saved before OK. To
+project's status and a table of the libraries. Add, edit, import or remove them there; nothing is saved before OK or
+**Apply**. Files and folders of open projects can be attached several at a time. To
 use a library's local files while it is on HEAD, or its `.d.ts` files, choose **Edit...** and attach its folder. Plugins can only read files of open projects, so open that folder as a project once; a copy is kept.
 
 The Apps Script types come with the plugin: `@types/google-apps-script`, with the newer Sheets and Drive schemas and
@@ -50,8 +51,9 @@ shows the `extends` line that adds the types to it. Versions before 0.8.0 made a
 - The spreadsheet and sheets `createRequest(...)` opens, above the function. A click lists all of them.
 - Go to Definition in the library's sources. They are checked like the project's own files.
 
-Each check can be switched off in Settings > Plugins > Apps Script Environment > Checks and Hints. For type checking the setting is
-`type-check`: `off`, `on` (default) or `strict`, which also reports missing types and possible `null`.
+Each check can be switched off in Settings > Plugins > Apps Script Environment > Checks and Hints.
+Type checking is set in **Configure Apps Script Environment...**, for all projects: Off, On (default) or Strict, which
+also reports missing types and possible `null`.
 
 Type checking needs [Node.js](https://nodejs.org/en/download), the permission to run it, and the Apps Script types
 switched on. It uses the TypeScript that OpenIDEA installs for its JavaScript language server, or else the one in the

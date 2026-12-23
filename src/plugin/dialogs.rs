@@ -19,6 +19,8 @@ const CLASP: &str = "clasp";
 const ADD: &str = "add-library";
 const EDIT: &str = "edit-library";
 const IMPORT: &str = "import-libraries";
+const FILES: &str = "attach-files";
+const FOLDERS: &str = "attach-folders";
 /// Starts the timer that checks clasp, which would take too long while the page waits.
 pub const CHECK_CLASP: &str = "clasp:";
 const START_DELAY_MS: u32 = 250;
@@ -81,7 +83,9 @@ struct Message {
     removed: Vec<String>,
     urls: Vec<String>,
     text: String,
+    parent: String,
     auto: bool,
+    types: Option<Mode>,
 }
 
 fn is_source(path: &str) -> bool {
@@ -94,6 +98,17 @@ fn count(entries: &[Entry]) -> String {
     let part = |n: usize, what: &str| (n > 0).then(|| format!("{n} {what}{}", if n == 1 { "" } else { "s" }));
     let parts: Vec<_> = [part(dirs, "dir"), part(entries.len() - dirs, "file")].into_iter().flatten().collect();
     if parts.is_empty() { "Empty".into() } else { parts.join(", ") }
+}
+
+/// The entries with more of them, each once: folders first, by name.
+fn with_entries(mut entries: Vec<Entry>, paths: &[String]) -> Vec<Entry> {
+    for path in paths {
+        if entries.iter().all(|e| e.path != *path) {
+            entries.push(Entry::new(path));
+        }
+    }
+    entries.sort_by_key(|e| (!e.dir, e.name.to_lowercase()));
+    entries
 }
 
 fn post(view: &str, message: &Value) {
@@ -176,11 +191,6 @@ impl Main {
         let root = project.and_then(|p| root_of(p).ok()).unwrap_or_default();
         let config = env::project_config(&root);
         let rows = env::libraries().into_iter().map(|l| self.row(&root, &l, Some(l.name.clone()), &config.active));
-        let types = match typecheck::mode() {
-            Mode::Off => "Off",
-            Mode::On => "On",
-            Mode::Strict => "Strict (every parameter needs a type, null and undefined are checked)",
-        };
         json!({
             "kind": SETTINGS,
             "project": project.map(|p| json!({
@@ -188,7 +198,7 @@ impl Main {
                 "active": self.active_labels(p, &root, &config).len(),
                 "base": env::base_label(p),
             })),
-            "types": types,
+            "types": typecheck::mode(),
             "rows": rows.collect::<Vec<_>>(),
         })
     }
@@ -256,6 +266,19 @@ impl Main {
         Ok(())
     }
 
+    /// Saves everything in the settings.
+    fn save(&mut self, project: Option<&Project>, message: &Message) -> Result<(), Error> {
+        self.save_rows(project, &message.rows, &message.removed)?;
+        if let Some(mode) = message.types.filter(|m| *m != typecheck::mode()) {
+            typecheck::set_mode(mode)?;
+            self.retry_types();
+            for root in self.projects.keys().cloned().collect::<Vec<_>>() {
+                self.check(&root);
+            }
+        }
+        Ok(())
+    }
+
     /// The libraries of the project's `appsscript.json` that aren't in the settings yet.
     fn importable(&self, project: &Project, names: &[String]) -> Result<Vec<Row>, Error> {
         let Some((path, text)) = versions::read_manifest(project) else {
@@ -274,8 +297,26 @@ impl Main {
         Ok(new.map(|d| row(d.name)).collect())
     }
 
-    /// Lets the user choose a file or folder, and adds it to the entries: folders first, by name.
-    fn attach(&self, project: Option<&Project>, folder: bool, mut entries: Vec<Entry>) -> Result<Option<Vec<Entry>>, Error> {
+    /// The sources of the open projects, by their paths in the project. The window's own comes first.
+    fn sources(&self, project: Option<&Project>) -> Result<Vec<Value>, Error> {
+        let _task = host::begin_task("Reading the open projects", false);
+        let own = project.and_then(|p| root_of(p).ok());
+        let mut out = Vec::new();
+        for project in host::projects()? {
+            let Ok(root) = root_of(&project) else { continue };
+            let found = env::scripts(&project, &root, "", true);
+            let files = found.iter().map(|p| slashes(p));
+            let files: Vec<_> = files.filter_map(|p| Some(p.strip_prefix(&root)?.trim_start_matches('/').to_owned())).collect();
+            if !files.is_empty() {
+                out.push((Some(&root) != own.as_ref(), json!({ "path": root, "name": Entry::new(&root).name, "files": files })));
+            }
+        }
+        out.sort_by_key(|(is_other, _)| *is_other);
+        Ok(out.into_iter().map(|(_, sources)| sources).collect())
+    }
+
+    /// Lets the user choose a file or folder anywhere. The IDE's chooser gives one at a time.
+    fn browse(&self, project: Option<&Project>, folder: bool) -> Result<Option<Entry>, Error> {
         let path = if folder {
             let root = project.and_then(|p| p.root().ok());
             host::pick_directory("Attach Library Directories", root.as_deref())?
@@ -289,11 +330,7 @@ impl Main {
             host::message(NotificationLevel::Warning, "Attach Library Files", NOT_A_SCRIPT)?;
             return Ok(None);
         }
-        if entries.iter().all(|e| e.path != path) {
-            entries.push(Entry::new(&path));
-        }
-        entries.sort_by_key(|e| (!e.dir, e.name.to_lowercase()));
-        Ok(Some(entries))
+        Ok(Some(Entry::new(&path)))
     }
 
     /// Runs what a page asks for.
@@ -318,12 +355,16 @@ impl Main {
             }
             // Settings
             "save" => {
-                self.save_rows(project, &message.rows, &message.removed)?;
+                self.save(project, &message)?;
                 close();
+            }
+            "apply" => {
+                self.save(project, &message)?;
+                post(view, &json!({ "op": "show", "dialog": self.settings_content(project) }));
             }
             "toggle" => {
                 let project = needed()?;
-                self.save_rows(Some(project), &message.rows, &message.removed)?;
+                self.save(Some(project), &message)?;
                 let done = self.set_enabled(project, !env::project_config(&root).enabled);
                 self.watch(project);
                 // the libraries are saved now, also when switching failed
@@ -361,9 +402,23 @@ impl Main {
             "checks" => host::open_settings(Some("checks"))?,
             // A library
             "attach-file" | "attach-folder" => {
-                if let Some(entries) = self.attach(project, message.op == "attach-folder", message.row.entries)? {
-                    post(view, &json!({ "op": "entries", "entries": entries }));
+                let folder = message.op == "attach-folder";
+                let content = json!({
+                    "kind": "attach", "folder": folder, "parent": view, "entries": message.row.entries,
+                    "projects": self.sources(project)?,
+                });
+                self.open_with(&root, if folder { FOLDERS } else { FILES }, content)?;
+            }
+            // Choosing files or folders
+            "browse" => {
+                if let Some(entry) = self.browse(project, view == FOLDERS)? {
+                    post(view, &json!({ "op": "chosen", "entry": entry }));
                 }
+            }
+            "attached" => {
+                let parent = if message.parent == ADD { ADD } else { EDIT };
+                post(parent, &json!({ "op": "entries", "entries": with_entries(message.row.entries, &message.names) }));
+                close();
             }
             "add-url" => {
                 if let Some(url) = ask_url("Enter documentation URL:", "")? {
