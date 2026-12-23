@@ -21,18 +21,18 @@ pub enum Ty<'a> {
     Array(Box<Ty<'a>>),
     /// An instance of the class with this node, and its type arguments.
     Class(Def<'a>, Vec<Ty<'a>>),
-    /// The interface with this node.
-    Interface(Def<'a>),
+    /// The interface with this node, and its type arguments.
+    Interface(Def<'a>, Vec<Ty<'a>>),
     Object(Props<Ty<'a>>),
     Union(Vec<Ty<'a>>),
 }
 
 /// Built-in types this module doesn't look into. Anything else that has no declaration is a
 /// member of a string enum.
-const BUILT_IN: [&str; 35] = [
+const BUILT_IN: [&str; 34] = [
     "Object", "object", "any", "unknown", "never", "Function", "function", "Date", "RegExp", "Error", "Map", "Set",
     "WeakMap", "WeakSet", "Promise", "Symbol", "symbol", "BigInt", "bigint", "Iterator", "Iterable", "Generator",
-    "Record", "Partial", "Required", "Readonly", "Pick", "Omit", "Uint8Array", "ArrayBuffer", "JSON", "Math", "this",
+    "Record", "Partial", "Required", "Readonly", "Pick", "Omit", "Uint8Array", "ArrayBuffer", "JSON", "Math",
     "Proxy", "array",
 ];
 
@@ -50,6 +50,26 @@ struct Place<'a> {
     /// The namespaces around it, `A.B`.
     namespace: String,
     templates: Vec<String>,
+    /// Type parameters whose types are known.
+    args: Vec<(String, Ty<'a>)>,
+    /// What `this` means there.
+    this: Option<Ty<'a>>,
+}
+
+impl<'a> Place<'a> {
+    fn new(file: &'a File, namespace: String) -> Place<'a> {
+        Place { file, namespace, templates: Vec::new(), args: Vec::new(), this: None }
+    }
+
+    fn arg(&self, name: &str) -> Option<&Ty<'a>> {
+        self.args.iter().find(|(n, _)| n == name).map(|(_, ty)| ty)
+    }
+}
+
+/// Members an interface has from one of its declarations, or from a type it extends.
+enum Part<'a> {
+    Written(Props<TypeExpr>, Place<'a>),
+    Known(Props<Ty<'a>>),
 }
 
 fn is_type_parameter(name: &str) -> bool {
@@ -120,14 +140,13 @@ impl<'a> Ty<'a> {
             Ty::Lit(s) => format!("'{s}'"),
             Ty::Array(item) if matches!(**item, Ty::Union(_)) => format!("({})[]", item.text()),
             Ty::Array(item) => format!("{}[]", item.text()),
-            Ty::Class(def, args) => {
+            Ty::Class(def, args) | Ty::Interface(def, args) => {
                 let name = declared_name(*def);
                 if args.is_empty() {
                     return name;
                 }
                 format!("{name}<{}>", args.iter().map(Ty::text).collect::<Vec<_>>().join(", "))
             }
-            Ty::Interface(def) => declared_name(*def),
             Ty::Object(props) => {
                 let text = |(n, t): &(String, Ty<'a>)| {
                     let mark = if props.is_optional(n) { "?" } else { "" };
@@ -186,16 +205,24 @@ impl<'a> World<'a> {
         templates.extend(enclosing_class(def).map(|c| jsdoc::templates(&tags_of(c))).unwrap_or_default());
         let function = def.tree().enclosing_function(def.id);
         templates.extend(function.map(|f| jsdoc::templates(&tags_of(def.at(f)))).unwrap_or_default());
-        Place { file: def.file, namespace: String::new(), templates }
+        let this = enclosing_class(def).filter(|_| !is_static(def)).map(|c| Ty::Class(c, Vec::new()));
+        Place { templates, this, ..Place::new(def.file, String::new()) }
     }
 
     fn tag_type(self, def: Def<'a>, tag: &str, name: Option<&str>) -> Option<Ty<'a>> {
+        self.tag_type_of(def, tag, name, None)
+    }
+
+    /// The type a tag writes, for a method called on `this`.
+    fn tag_type_of(self, def: Def<'a>, tag: &str, name: Option<&str>, this: Option<Ty<'a>>) -> Option<Ty<'a>> {
         let tags = tags_of(def);
         let found = tags.iter().find(|t| {
             (t.tag == tag || tag == "return" && t.tag == "returns") && name.is_none_or(|n| t.name == n)
         })?;
         let expr = jsdoc::parse(&found.ty.as_ref()?.0);
-        Some(self.resolve_type(&expr, &self.place(def, &tags), 0))
+        let mut place = self.place(def, &tags);
+        place.this = this.or(place.this);
+        Some(self.resolve_type(&expr, &place, 0))
     }
 
     /// The `@type` of a declarator.
@@ -236,22 +263,46 @@ impl<'a> World<'a> {
                 }
             }
             Kind::Dot { object, name } => {
-                let Ty::Class(mut class, _) = self.infer(target.at(*object), 0) else { return None };
-                for _ in 0..MAX_DEPTH {
-                    let Kind::Class { members, .. } = class.kind() else { return None };
-                    let field = members.iter().find(|m| match class.tree().kind(**m) {
-                        Kind::Member { key, method: false, .. } => class.tree().key_name(*key).as_deref() == t.name(*name),
-                        _ => false,
-                    });
-                    if let Some(field) = field {
-                        return self.written_type(class.at(*field));
-                    }
-                    class = self.base(class)?;
-                }
-                None
+                let Ty::Class(class, _) = self.infer(target.at(*object), 0) else { return None };
+                self.fields(class, t.name(*name)?).next()?.into_iter().find_map(|field| self.written_type(field))
             }
             _ => None,
         }
+    }
+
+    /// Where each class, from this one up to its bases, declares a field, if it does: the member, and `this.name = …`.
+    fn fields(self, class: Def<'a>, name: &str) -> impl Iterator<Item = Vec<Def<'a>>> {
+        let bases = std::iter::successors(Some(class), move |c| self.base(*c)).take(MAX_DEPTH as usize);
+        let declared = bases.map(move |class| {
+            let Kind::Class { members, .. } = class.kind() else { return Vec::new() };
+            let members = members.iter().copied().filter(|m| match class.tree().kind(*m) {
+                Kind::Member { key, method: false, .. } => class.tree().key_name(*key).as_deref() == Some(name),
+                _ => false,
+            });
+            let assigned = class.file.assigned_fields(name).iter().copied();
+            let own = assigned.filter(|a| enclosing_class(class.at(*a)).is_some_and(|c| c.id == class.id));
+            members.chain(own).map(|id| class.at(id)).collect()
+        });
+        declared.filter(|places| !places.is_empty())
+    }
+
+    /// The type of a field: what JSDoc says, or the class of the only value it gets there.
+    fn field_type(self, class: Def<'a>, name: &str, depth: u32) -> Option<Ty<'a>> {
+        let places = self.fields(class, name).next()?;
+        if let Some(ty) = places.iter().find_map(|p| self.written_type(*p)) {
+            return Some(ty);
+        }
+        let mut values = places.iter().filter_map(|p| match p.kind() {
+            Kind::Member { value, .. } => value.map(|v| p.at(v)),
+            Kind::Assign { value, .. } => Some(p.at(*value)),
+            _ => None,
+        });
+        let (value, None) = (values.next()?, values.next()) else { return None };
+        if matches!(value.kind(), Kind::Function { kind: FnKind::Method, .. }) {
+            // `get name() { … }`
+            return self.return_type(value);
+        }
+        Some(self.infer(value, depth + 1)).filter(|ty| matches!(ty, Ty::Class(..)))
     }
 
     pub fn return_type(self, function: Def<'a>) -> Option<Ty<'a>> {
@@ -262,7 +313,7 @@ impl<'a> World<'a> {
     pub fn written_name(self, file: &'a File, name: &str, in_union: bool) -> Ty<'a> {
         let name = TypeExpr::Name(name.to_owned(), Vec::new());
         let expr = if in_union { TypeExpr::Union(vec![name]) } else { name };
-        self.resolve_type(&expr, &Place { file, namespace: String::new(), templates: Vec::new() }, 0)
+        self.resolve_type(&expr, &Place::new(file, String::new()), 0)
     }
 
     pub fn class_templates(self, binding: Def<'a>) -> Vec<Template> {
@@ -320,6 +371,7 @@ impl<'a> World<'a> {
                             && let Some(name) = bare(m).filter(|n| n.starts_with(char::is_uppercase))
                             && !is_type_parameter(&name)
                             && !place.templates.contains(&name)
+                            && place.arg(&name).is_none()
                             && let Some(text) = self.global(place.file, &name).and_then(|d| self.text_value(d, 0))
                         {
                             *ty = Ty::Lit(text);
@@ -335,7 +387,11 @@ impl<'a> World<'a> {
     /// `None` for a name nothing declares.
     fn named(self, name: &str, args: &[TypeExpr], place: &Place<'a>, depth: u32) -> Option<Ty<'a>> {
         let resolved = || args.iter().map(|a| self.resolve_type(a, place, depth + 1)).collect::<Vec<_>>();
+        if let Some(ty) = place.arg(name) {
+            return Some(ty.clone());
+        }
         match name {
+            "this" => return Some(place.this.clone().unwrap_or(Ty::Unknown)),
             "string" | "String" => return Some(Ty::Str),
             "number" | "Number" => return Some(Ty::Num),
             "boolean" | "Boolean" | "true" | "false" => return Some(Ty::Bool),
@@ -367,19 +423,16 @@ impl<'a> World<'a> {
 
     fn declared(self, file: &'a File, full: &str, args: impl Fn() -> Vec<Ty<'a>>, depth: u32) -> Option<Ty<'a>> {
         if let Some(expr) = file.typedefs.get(full) {
-            let place = Place { file, namespace: String::new(), templates: Vec::new() };
-            return Some(self.resolve_type(expr, &place, depth + 1));
+            return Some(self.resolve_type(expr, &Place::new(file, String::new()), depth + 1));
         }
         let ids = file.types.get(full)?;
         let def = Def { file, id: ids[0] };
         Some(match def.kind() {
             Kind::Class { .. } => Ty::Class(def, args()),
-            // merged and inherited members aren't followed
-            Kind::Interface { body, params, .. } => {
-                let head = &def.tree().text[def.tree().node(def.id).start as usize..body.0 as usize];
-                let plain = ids.len() == 1 && params.is_empty() && !head.contains(" extends ");
-                let has_members = self.interface_props(def).is_some();
-                if plain && has_members { Ty::Interface(def) } else { Ty::Unknown }
+            Kind::Interface { params, .. } => {
+                let mut args = args();
+                args.truncate(params.len());
+                if self.interface_parts(def, &args, depth).is_some() { Ty::Interface(def, args) } else { Ty::Unknown }
             }
             Kind::TypeAlias { value, params, .. } if params.is_empty() => {
                 let expr = jsdoc::parse(&def.tree().text[value.0 as usize..value.1 as usize]);
@@ -387,29 +440,67 @@ impl<'a> World<'a> {
                 // a missing name here is a mistake, not an enum member
                 match expr {
                     TypeExpr::Union(_) => Ty::Unknown,
-                    _ => self.resolve_type(&expr, &Place { file, namespace, templates: Vec::new() }, depth + 1),
+                    _ => self.resolve_type(&expr, &Place::new(file, namespace), depth + 1),
                 }
             }
             _ => Ty::Unknown,
         })
     }
 
-    fn interface_props(self, def: Def<'a>) -> Option<Props<TypeExpr>> {
-        let Kind::Interface { body, .. } = def.kind() else { return None };
-        match jsdoc::parse(&def.tree().text[body.0 as usize..body.1 as usize]) {
-            TypeExpr::Object(props) => Some(props),
-            _ => None,
+    /// The members of an interface by where they are written: all of its declarations, and what they extend. `None` if
+    /// other keys are allowed, or something in it isn't known.
+    fn interface_parts(self, def: Def<'a>, args: &[Ty<'a>], depth: u32) -> Option<Vec<Part<'a>>> {
+        let mut out = Vec::new();
+        self.add_parts(def, args, depth, &mut out)?;
+        Some(out)
+    }
+
+    fn add_parts(self, def: Def<'a>, args: &[Ty<'a>], depth: u32, out: &mut Vec<Part<'a>>) -> Option<()> {
+        if depth > MAX_DEPTH {
+            return None;
         }
+        let namespace = namespace_of(def);
+        let full = declared_name(def);
+        let mut seen: Vec<*const File> = Vec::new();
+        for file in self.type_files(def.file) {
+            let Some(ids) = file.types.get(&full).filter(|_| !seen.contains(&std::ptr::from_ref(file))) else { continue };
+            seen.push(file);
+            for id in ids {
+                let t = &file.tree;
+                let Kind::Interface { body, params, .. } = t.kind(*id) else { return None };
+                let TypeExpr::Object(props) = jsdoc::parse(&t.text[body.0 as usize..body.1 as usize]) else { return None };
+                let given = params.iter().enumerate();
+                let given = given.map(|(i, p)| (p.clone(), args.get(i).cloned().unwrap_or(Ty::Unknown))).collect();
+                let place = Place { args: given, ..Place::new(file, namespace.clone()) };
+                let head = &t.text[t.node(*id).start as usize..body.0 as usize];
+                let bases = jsdoc::heritage(head);
+                let bases: Vec<_> = bases.iter().map(|b| self.resolve_type(b, &place, depth + 1)).collect();
+                out.push(Part::Written(props, place));
+                for base in bases {
+                    match base {
+                        Ty::Interface(base, args) => self.add_parts(base, &args, depth + 1, out)?,
+                        Ty::Object(props) => out.push(Part::Known(props)),
+                        _ => return None,
+                    }
+                }
+            }
+        }
+        Some(())
     }
 
     /// The members of an object type; `None` if they aren't known.
     pub fn props(self, ty: &Ty<'a>) -> Option<Props<Ty<'a>>> {
         match ty {
             Ty::Object(props) => Some(props.clone()),
-            Ty::Interface(def) => {
-                let place = Place { file: def.file, namespace: namespace_of(*def), templates: Vec::new() };
-                let props = self.interface_props(*def)?;
-                Some(props.map(|t| self.resolve_type(t, &place, 1)))
+            Ty::Interface(def, args) => {
+                let mut parts = self.interface_parts(*def, args, 0)?.into_iter().map(|part| match part {
+                    Part::Written(props, place) => props.map(|t| self.resolve_type(t, &place, 1)),
+                    Part::Known(props) => props,
+                });
+                let mut out = parts.next()?;
+                // what an interface declares itself counts more than what it extends
+                parts.for_each(|p| out.add_missing(p));
+                Some(out)
             }
             _ => None,
         }
@@ -459,7 +550,11 @@ impl<'a> World<'a> {
                 Some(d) => self.declared_type(d, depth),
                 None => {
                     let name = value.tree().name(*name).unwrap_or_default();
-                    let props = self.props(&next(*object));
+                    let object = next(*object);
+                    if let Ty::Class(class, _) = object {
+                        return self.field_type(class, name, depth).unwrap_or(Ty::Unknown);
+                    }
+                    let props = self.props(&object);
                     let found = props.iter().flat_map(|p| p.iter()).find(|(n, _)| n == name);
                     found.map_or(Ty::Unknown, |(_, t)| t.clone())
                 }
@@ -536,7 +631,8 @@ impl<'a> World<'a> {
             let class = self.resolve(call.at(*callee)).and_then(|d| Some(d.at(class_of(d.tree(), d.id)?)));
             return class.map_or(Ty::Unknown, |c| Ty::Class(c, Vec::new()));
         }
-        if let Kind::Dot { object, name } = call.tree().kind(*callee) {
+        let mut this = None;
+        if let Kind::Dot { object, name } = call.tree().kind(call.tree().strip_parens(*callee)) {
             let receiver = self.infer(call.at(*object), depth + 1);
             if self.array_item(&receiver).is_some() {
                 match call.tree().name(*name) {
@@ -544,14 +640,24 @@ impl<'a> World<'a> {
                         let returned = args.first().and_then(|a| self.returned_type(call.at(*a), depth));
                         return Ty::Array(Box::new(returned.unwrap_or(Ty::Unknown)));
                     }
-                    Some("filter" | "slice" | "reverse" | "sort") => return receiver,
+                    Some("filter" | "slice" | "splice" | "reverse" | "sort") => return receiver,
                     _ => {}
                 }
             }
+            this = Some(receiver).filter(|r| matches!(r, Ty::Class(..)));
         }
         let Some(function) = self.called(call, depth) else { return Ty::Unknown };
-        if let Some(ty) = self.tag_type(function, "return", None) {
+        if let Some(ty) = self.tag_type_of(function, "return", None, this.clone()) {
             return ty;
+        }
+        // `return this` of a base class is what the method was called on
+        let t = function.tree();
+        let returned = t.returned(function.id);
+        let returns_this = !returned.is_empty()
+            && returned.iter().all(|r| matches!(t.kind(t.strip_parens(*r)), Kind::This))
+            && matches!(function.kind(), Kind::Function { plain: true, .. });
+        if let Some(this) = this.filter(|_| returns_this) {
+            return this;
         }
         // of what isn't documented only an instance is certain enough
         match self.returned_type(function, depth) {
@@ -656,7 +762,13 @@ impl<'a> World<'a> {
     pub fn array_item(self, ty: &Ty<'a>) -> Option<Ty<'a>> {
         match ty {
             Ty::Array(item) => Some((**item).clone()),
-            Ty::Class(class, args) if self.extends_array(*class) => Some(args.first().cloned().unwrap_or(Ty::Unknown)),
+            Ty::Class(class, args) if self.extends_array(*class) => {
+                // `@template K, V` with `@extends Array<V>`
+                let tags = tags_of(*class);
+                let item = jsdoc::array_element(&tags);
+                let index = item.and_then(|item| jsdoc::templates(&tags).iter().position(|t| *t == item));
+                Some(args.get(index.unwrap_or(0)).cloned().unwrap_or(Ty::Unknown))
+            }
             _ => None,
         }
     }
@@ -699,7 +811,7 @@ impl<'a> World<'a> {
             (Ty::Class(a, _), Ty::Class(b, _)) => self.is_subclass(*a, *b),
             (Ty::Array(_), Ty::Class(b, _)) => self.extends_array(*b),
             (_, Ty::Array(b)) => self.array_item(actual).is_some_and(|a| self.fits(&a, b, depth + 1)),
-            (Ty::Object(props), Ty::Object(_) | Ty::Interface(_)) => {
+            (Ty::Object(props), Ty::Object(_) | Ty::Interface(..)) => {
                 let Some(known) = self.props(expected).filter(|k| !k.is_empty()) else { return true };
                 if known.iter().any(|(n, _)| !known.is_optional(n) && !props.iter().any(|(p, _)| p == n)) {
                     return false;
@@ -708,8 +820,8 @@ impl<'a> World<'a> {
                 let any_known = props.is_empty() || props.iter().any(|(n, _)| find(n).is_some());
                 any_known && props.iter().all(|(n, t)| find(n).is_none_or(|e| self.fits(t, e, depth + 1)))
             }
-            (Ty::Interface(_) | Ty::Class(..), Ty::Object(_) | Ty::Interface(_)) => self.array_item(actual).is_none(),
-            (Ty::Interface(_) | Ty::Object(_), Ty::Class(..)) => true,
+            (Ty::Interface(..) | Ty::Class(..), Ty::Object(_) | Ty::Interface(..)) => self.array_item(actual).is_none(),
+            (Ty::Interface(..) | Ty::Object(_), Ty::Class(..)) => true,
             _ => false,
         }
     }

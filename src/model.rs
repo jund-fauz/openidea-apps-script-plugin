@@ -52,6 +52,8 @@ pub struct File {
     /// Classes, interfaces and type aliases by name, with the namespaces around it.
     pub types: HashMap<String, Vec<Id>>,
     pub typedefs: HashMap<String, TypeExpr>,
+    /// Each `this.name = …` by the name.
+    fields: HashMap<String, Vec<Id>>,
     lines: Vec<u32>,
 }
 
@@ -68,6 +70,7 @@ impl File {
             reassigned: HashSet::new(),
             types: HashMap::new(),
             typedefs: HashMap::new(),
+            fields: HashMap::new(),
         };
         for id in file.tree.ids() {
             if let Kind::Binding(name) = file.tree.kind(id) {
@@ -76,6 +79,13 @@ impl File {
             }
         }
         for id in file.tree.ids() {
+            if let Kind::Assign { target, .. } = file.tree.kind(id)
+                && let Kind::Dot { object, name } = file.tree.kind(*target)
+                && matches!(file.tree.kind(*object), Kind::This)
+                && let Some(name) = file.tree.name(*name)
+            {
+                file.fields.entry(name.to_owned()).or_default().push(id);
+            }
             let Kind::Ident(name) = file.tree.kind(id) else { continue };
             match file.local(id) {
                 None => _ = file.free.insert(name.clone()),
@@ -146,6 +156,11 @@ impl File {
         }
     }
 
+    /// Each `this.name = …` in the file.
+    pub fn assigned_fields(&self, name: &str) -> &[Id] {
+        self.fields.get(name).map_or(&[], Vec::as_slice)
+    }
+
     fn find_types(&mut self) {
         let t = &self.tree;
         for id in t.ids() {
@@ -164,7 +179,7 @@ impl File {
         }
         for c in t.comments.iter().filter(|c| c.jsdoc) {
             let doc = &t.text[c.start as usize..c.end as usize];
-            if doc.contains("@typedef") {
+            if doc.contains("@typedef") || doc.contains("@callback") {
                 self.typedefs.extend(jsdoc::typedefs(doc));
             }
         }

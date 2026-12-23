@@ -683,3 +683,128 @@ function take(v) {}
     let own = super::file("/lib/master.js", &format!("{source}take(MASTER.make())"));
     assert_eq!(checks::diagnostics(f.world(&own)), []);
 }
+
+const CHAINS: &str = "class Base {
+  /** @return {this} */
+  again() { return this }
+  plain() { return this }
+}
+class Requests extends Base {
+  /**
+   * @param {Schema.Request} items
+   * @return {this}
+   */
+  add(...items) { this.items = items.flat(); return this }
+}
+class Holder {
+  /** @type {Requests} */
+  written
+  made = new Requests()
+  changed = new Requests()
+  constructor() {
+    /** @type {Requests} */
+    this.documented = null
+    this.assigned = new Requests()
+    this.twice = new Requests()
+    this.twice = null
+    this.changed = null
+  }
+  run() { this.assigned.add({ bad: 1 }) }
+}
+class Sub extends Holder {}";
+
+#[test]
+fn unknown_keys_after_chains_and_on_fields() {
+    let f = Fixture::master(CHAINS).with_types(SCHEMA);
+    let count = |call: &str| {
+        let text = format!("const {{ Requests, Holder, Sub }} = MASTER\nconst holder = new Holder()\n{call}");
+        f.check(&text, |w| checks::diagnostics(w).len())
+    };
+    for object in [
+        "new Requests()",
+        "new Requests().add()",
+        "new Requests().again()",
+        "new Requests().plain()",
+        "new Requests().again().plain().add({ addRange: {} })",
+        "holder.written",
+        "holder.made",
+        "holder.documented",
+        "holder.assigned",
+        "holder.written.again()",
+        "new Sub().assigned",
+    ] {
+        assert_eq!(count(&format!("{object}.add({{ bad: 1 }})")), 1, "{object}");
+        assert_eq!(count(&format!("{object}.add({{ addRange: {{}} }})")), 0, "{object}");
+    }
+    // these may be something else by then
+    for object in ["holder.twice", "holder.changed", "holder.missing"] {
+        assert_eq!(count(&format!("{object}.add({{ bad: 1 }})")), 0, "{object}");
+    }
+    let own = super::file("/lib/master.js", CHAINS);
+    assert_eq!(checks::diagnostics(f.world(&own)).len(), 1);
+}
+
+const INTERFACES: &str = "declare namespace Api {
+  interface Named { name?: string }
+  interface Sized extends Named { size?: number }
+  interface Deep extends Sized, Marked<string> { deep?: Sized }
+  interface Marked<T> { mark?: T; marks?: T[] }
+  interface Page<Item, Extra = {}> { items?: Item[]; first?: Item }
+  interface Merged { one?: number }
+  interface Merged { two?: number }
+  interface Open extends Named { [key: string]: any }
+  interface FromOpen extends Open { size?: number }
+  interface FromUnknown extends Missing { size?: number }
+  interface FromBuiltIn extends Omit<Named, 'name'> { size?: number }
+  interface List extends Array<string> { size?: number }
+  interface Loop extends Loop { size?: number }
+  type Alias = { alias?: number }
+  interface FromAlias extends Alias { size?: number }
+}
+declare namespace Other { interface Local extends Api.Named { near?: Near } interface Near { x?: number } }";
+
+#[test]
+fn unknown_keys_of_extended_and_generic_interfaces() {
+    let f = Fixture::master("").with_types(INTERFACES);
+    let problems = |ty: &str, object: &str| {
+        let text = format!("/** @param {{{ty}}} items */\nfunction f(...items) {{ return items.flat() }}\nf({object})");
+        f.check(&text, |w| checks::diagnostics(w).into_iter().map(|d| d.message).collect::<Vec<_>>())
+    };
+    for (ty, good, bad) in [
+        ("Api.Sized", "{ name: 'a', size: 1 }", "{ name: 'a', bad: 1 }"),
+        ("Api.Deep", "{ name: 'a', mark: 'a', deep: { name: 'b' } }", "{ deep: { name: 'a', bad: 1 } }"),
+        ("Api.Page<Api.Named>", "{ items: [{ name: 'a' }], first: {} }", "{ items: [{ bad: 1 }] }"),
+        ("Api.Page<Api.Named>", "{ first: { name: 'a' } }", "{ first: { bad: 1 } }"),
+        ("Api.Page", "{ first: { any: 1 } }", "{ bad: 1 }"),
+        ("Api.Merged", "{ one: 1, two: 2 }", "{ one: 1, bad: 2 }"),
+        ("Api.FromAlias", "{ alias: 1, size: 2 }", "{ bad: 1 }"),
+        ("Other.Local", "{ name: 'a', near: { x: 1 } }", "{ near: { bad: 1 } }"),
+    ] {
+        assert_eq!(problems(ty, good), Vec::<String>::new(), "{ty}");
+        assert_eq!(problems(ty, bad), [format!("Unknown key 'bad' in an object for parameter type {ty}")], "{ty}");
+    }
+    assert_eq!(problems("Api.Marked<string>", "{ mark: 1 }").len(), 1);
+    for ty in ["Api.Open", "Api.FromOpen", "Api.FromUnknown", "Api.FromBuiltIn", "Api.List", "Api.Loop"] {
+        assert_eq!(problems(ty, "{ other: 1 }"), Vec::<String>::new(), "{ty}");
+    }
+}
+
+#[test]
+fn interfaces_merge_across_files() {
+    let f = Fixture::master("").with_types("interface Box { a?: number }").with_types("interface Box { b?: number }");
+    let check = |object: &str| {
+        let text = format!("/** @param {{Box}} o */\nfunction f(...o) {{ return o.flat() }}\nf({object})");
+        f.check(&text, |w| checks::diagnostics(w).len())
+    };
+    assert_eq!((check("{ a: 1, b: 2 }"), check("{ c: 1 }")), (0, 1));
+}
+
+#[test]
+fn a_part_of_a_union_that_is_not_understood_hides_nothing_else() {
+    let f = Fixture::master("");
+    let doc = |ty: &str| format!("/** @param {{{ty}}} o */\nfunction f(...o) {{ return o.flat() }}\n");
+    // still no report, but `named` below isn't silent either
+    assert_eq!(f.check(&(doc("{a?: number}|(A & B)") + "f({ b: 1 })"), |w| checks::diagnostics(w).len()), 0);
+    let callback = "/** @callback Done\n * @param {string} a */\n/** @param {Done|On} o */\nfunction f(o) {}\nf('X')";
+    assert_eq!(f.check(callback, |w| checks::diagnostics(w).len()), 0);
+}

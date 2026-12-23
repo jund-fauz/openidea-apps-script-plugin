@@ -21,6 +21,16 @@ impl<T> Props<T> {
         self.members.push((name, ty));
     }
 
+    /// Adds the members of another type under names this one doesn't have.
+    pub fn add_missing(&mut self, other: Props<T>) {
+        for (name, ty) in other.members {
+            if !self.members.iter().any(|(n, _)| *n == name) {
+                let optional = other.optional.contains(&name);
+                self.push(name, ty, optional);
+            }
+        }
+    }
+
     pub fn is_optional(&self, name: &str) -> bool {
         self.optional.iter().any(|n| n == name)
     }
@@ -309,6 +319,36 @@ pub fn parse(text: &str) -> TypeExpr {
     match p.union() {
         Some(ty) if p.rest.is_empty() => ty,
         _ => TypeExpr::Unknown,
+    }
+}
+
+/// The types after `extends` in what an interface has before its body.
+pub fn heritage(head: &str) -> Vec<TypeExpr> {
+    let head = without_comments(head);
+    let mut depth = 0;
+    let mut previous = ' ';
+    let start = head.char_indices().find_map(|(i, c)| {
+        match c {
+            '<' | '(' | '{' | '[' => depth += 1,
+            '>' if previous == '=' => {}
+            '>' | ')' | '}' | ']' => depth -= 1,
+            // not that of a type parameter
+            'e' if depth == 0 && !is_name(&previous.to_string()) && head[i..].starts_with("extends") => {
+                return Some(i + "extends".len());
+            }
+            _ => {}
+        }
+        previous = c;
+        None
+    });
+    let Some(start) = start else { return Vec::new() };
+    let mut p = Parser { rest: head[start..].trim() };
+    let mut out = Vec::new();
+    loop {
+        out.push(p.union().unwrap_or(TypeExpr::Unknown));
+        if !p.eat(",") {
+            return out;
+        }
     }
 }
 
@@ -646,6 +686,14 @@ mod tests {
         assert_eq!(templates(&tags), ["K", "T", "U", "V"]);
         let first = &type_parameters(&tags)[0];
         assert_eq!((first.constraint.as_deref(), first.default.as_deref()), (Some("string|number"), Some("string")));
+    }
+
+    #[test]
+    fn reads_what_an_interface_extends() {
+        assert_eq!(heritage("interface A"), []);
+        assert_eq!(heritage("interface A<T extends B> "), []);
+        let head = "export interface Aextends<T extends () => B = {}> /* extends C */ extends D<T, E>,\n  F.G ";
+        assert_eq!(heritage(head), [TypeExpr::Name("D".into(), vec![name("T"), name("E")]), name("F.G")]);
     }
 
     #[test]
