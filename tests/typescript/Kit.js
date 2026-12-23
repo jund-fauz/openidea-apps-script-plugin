@@ -16,6 +16,8 @@ const cell = table.get('a')
 /** @type {Holder<number>} */
 const holder = null
 const held = holder.get()
+const altered = holder.change(value => String(value))
+const ownValue = holder.own('a')
 const last = [1].lastItem()
 const declared = [1].declaredItem()
 KIT.join('a', 'b')

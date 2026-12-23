@@ -146,6 +146,7 @@ fn is_written(file: &File, ident: Id) -> bool {
 /// - a global `var` that is never changed is a constant, whose value is its type;
 /// - parameters without a documented type are optional, also next to documented ones.
 ///
+/// A method that repeats `@template T` of its class means that one, as WebStorm reads it.
 /// Classes that extend `Array<T>` also get the methods that return the class itself.
 fn corrected(world: World<'_>, file: &File, constants: &HashSet<&str>) -> String {
     let t = &file.tree;
@@ -153,7 +154,10 @@ fn corrected(world: World<'_>, file: &File, constants: &HashSet<&str>) -> String
     for id in t.ids() {
         let node = t.node(id);
         match t.kind(id) {
-            Kind::Function { .. } => parameter_edits(world, Def { file, id }, &mut edits),
+            Kind::Function { .. } => {
+                parameter_edits(world, Def { file, id }, &mut edits);
+                repeated_templates(Def { file, id }, &mut edits);
+            }
             Kind::Class { .. } => {
                 if let Some((doc, start)) = t.jsdoc_of(id)
                     && let Some(template) = jsdoc::taken_template(doc)
@@ -185,6 +189,31 @@ fn corrected(world: World<'_>, file: &File, constants: &HashSet<&str>) -> String
         out.replace_range(start..end, &text);
     }
     out
+}
+
+/// Drops `@template T` of a method if its class has one too and no argument could tell what it is, as in
+/// `map(callback)` with `@param {function(T): U} callback`.
+fn repeated_templates(method: Def<'_>, edits: &mut Vec<(usize, usize, String)>) {
+    let t = method.tree();
+    let Some(member) = t.parent(method.id).filter(|m| matches!(t.kind(*m), Kind::Member { method: true, .. })) else {
+        return;
+    };
+    let Some((doc, start)) = t.jsdoc_of(method.id).filter(|(d, _)| d.contains("@template")) else { return };
+    let class = t.parent(member).and_then(|c| t.jsdoc_of(c));
+    let of_class = class.map(|(doc, _)| jsdoc::templates(&jsdoc::tags(doc))).unwrap_or_default();
+    if of_class.is_empty() || t.src(member).starts_with("static") {
+        return;
+    }
+    let tags = jsdoc::tags(doc);
+    let params = || tags.iter().filter(|t| t.tag == "param").filter_map(|t| t.ty.as_ref());
+    for tag in tags.iter().filter(|t| t.tag == "template" && t.ty.is_none()) {
+        let [template] = &jsdoc::type_parameters(std::slice::from_ref(tag))[..] else { continue };
+        let is_inferred = params().any(|(ty, _)| jsdoc::parse(ty).names_value(&template.name));
+        if of_class.contains(&template.name) && !is_inferred {
+            let at = start as usize + tag.start;
+            edits.push((at, at + "@template".len(), String::new()));
+        }
+    }
 }
 
 fn parameter_edits(world: World<'_>, function: Def<'_>, edits: &mut Vec<(usize, usize, String)>) {
@@ -540,7 +569,7 @@ fn enum_names(world: World<'_>, file: &File, ty: &TypeExpr, in_union: bool, out:
                 out.insert(name.clone(), value);
             }
         }
-        TypeExpr::Name(_, args) | TypeExpr::Other(args) => each(args, false),
+        TypeExpr::Name(_, args) | TypeExpr::Function(args) | TypeExpr::Tuple(args) => each(args, false),
         TypeExpr::Union(members) => each(members, true),
         TypeExpr::Array(item) => each(std::slice::from_ref(item), false),
         TypeExpr::Object(props) => props.iter().for_each(|(_, t)| enum_names(world, file, t, false, out)),
@@ -552,7 +581,7 @@ fn enum_names(world: World<'_>, file: &File, ty: &TypeExpr, in_union: bool, out:
 fn text(ty: &TypeExpr) -> String {
     let list = |types: &[TypeExpr], separator: &str| types.iter().map(text).collect::<Vec<_>>().join(separator);
     match ty {
-        TypeExpr::Unknown | TypeExpr::Other(_) => "any".into(),
+        TypeExpr::Unknown | TypeExpr::Function(_) | TypeExpr::Tuple(_) => "any".into(),
         TypeExpr::Number => "number".into(),
         TypeExpr::Text(s) => json!(s).to_string(),
         TypeExpr::Array(item) => format!("({})[]", text(item)),

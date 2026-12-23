@@ -79,7 +79,7 @@ open('Kit.js')
 check('additions to a prototype', names('.lastItem()', 1), n => n.includes('lastItem') && n.includes('declaredItem'))
 check('typedef before the @template of a class', names('= {  }', 4), ['deleteNull', 'flatting', 'unique', 'withLog'])
 const kitTypes = {
-  'cell =': 'number', 'held =': 'number', 'last =': 'any', 'declared =': 'number',
+  'cell =': 'number', 'held =': 'number', 'altered =': 'Holder<string>', 'value =>': 'number', 'ownValue =': '"a"', 'last =': 'any', 'declared =': 'number',
   'small =': '"SMALL"', 'changed =': 'string',
   'sliced =': 'KList<number>', 'spliced =': 'KList<number>', 'joined =': 'KList<number>', 'reversed =': 'number',
   'filled =': 'KList<number>', 'copied =': 'KList<number>', 'filtered =': 'KList<number>', 'mapped =': 'KList<string>',

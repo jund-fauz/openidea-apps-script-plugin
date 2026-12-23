@@ -34,6 +34,19 @@ class Table {
 class Holder {
   /** @return {T} */
   get() { return this.item }
+  /**
+   * @template T
+   * @template U
+   * @param {function(T, number): U} callback
+   * @return {Holder<U>}
+   */
+  change(callback) { return this }
+  /**
+   * @template T
+   * @param {T} other
+   * @return {T}
+   */
+  own(other) { return other }
 }
 
 /**

@@ -291,7 +291,7 @@ impl<'a> World<'a> {
             return Ty::Unknown;
         }
         match expr {
-            TypeExpr::Unknown | TypeExpr::Other(_) => Ty::Unknown,
+            TypeExpr::Unknown | TypeExpr::Function(_) | TypeExpr::Tuple(_) => Ty::Unknown,
             TypeExpr::Text(s) => Ty::Lit(s.clone()),
             TypeExpr::Number => Ty::Num,
             TypeExpr::Array(item) => Ty::Array(Box::new(self.resolve_type(item, place, depth + 1))),

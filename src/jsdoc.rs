@@ -49,8 +49,10 @@ pub enum TypeExpr {
     Array(Box<TypeExpr>),
     Union(Vec<TypeExpr>),
     Object(Props<TypeExpr>),
-    /// A function or a tuple, which nothing here looks into, with the types written in it.
-    Other(Vec<TypeExpr>),
+    // nothing here looks into these
+    /// A function with the types of its parameters and of what it returns.
+    Function(Vec<TypeExpr>),
+    Tuple(Vec<TypeExpr>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -271,6 +273,17 @@ pub fn typedefs(doc: &str) -> Vec<(String, TypeExpr)> {
 }
 
 impl TypeExpr {
+    /// True if a value of the type has something of the type `name` in it, rather than taking or returning it.
+    pub fn names_value(&self, name: &str) -> bool {
+        match self {
+            TypeExpr::Name(n, args) => n == name || args.iter().any(|a| a.names_value(name)),
+            TypeExpr::Array(item) => item.names_value(name),
+            TypeExpr::Union(types) | TypeExpr::Tuple(types) => types.iter().any(|t| t.names_value(name)),
+            TypeExpr::Object(props) => props.iter().any(|(_, t)| t.names_value(name)),
+            _ => false,
+        }
+    }
+
     /// The type with these type parameters unknown.
     fn without(self, templates: &[String]) -> TypeExpr {
         if templates.is_empty() {
@@ -283,7 +296,8 @@ impl TypeExpr {
             TypeExpr::Array(item) => TypeExpr::Array(Box::new(item.without(templates))),
             TypeExpr::Union(members) => TypeExpr::Union(each(members)),
             TypeExpr::Object(props) => TypeExpr::Object(props.map(|t| t.clone().without(templates))),
-            TypeExpr::Other(types) => TypeExpr::Other(each(types)),
+            TypeExpr::Function(types) => TypeExpr::Function(each(types)),
+            TypeExpr::Tuple(types) => TypeExpr::Tuple(each(types)),
             other => other,
         }
     }
@@ -434,7 +448,7 @@ impl Parser<'_> {
             return self.function("=>");
         }
         if self.eat("[") {
-            return Some(TypeExpr::Other(self.list(']')?));
+            return Some(TypeExpr::Tuple(self.list(']')?));
         }
         if self.eat("{") {
             return self.object();
@@ -481,7 +495,7 @@ impl Parser<'_> {
         } else if returns == "=>" {
             return None;
         }
-        Some(TypeExpr::Other(types))
+        Some(TypeExpr::Function(types))
     }
 
     /// The types of parameters or of a tuple up to its end, each with or without a name.
@@ -592,8 +606,9 @@ mod tests {
         assert_eq!(parse("Array.<string>"), TypeExpr::Name("Array".into(), vec![name("string")]));
         assert_eq!(parse("?Schema.Request="), name("Schema.Request"));
         assert_eq!(parse("'a'"), TypeExpr::Text("a".into()));
-        let members = [("a", name("X")), ("b", TypeExpr::Other(vec![name("T"), name("U")]))];
-        assert_eq!(parse("{a?: X, b: function(T): U}"), object(&members, &["a"]));
+        let tuple = TypeExpr::Tuple(vec![name("T"), name("U")]);
+        let members = [("a", name("X")), ("b", tuple)];
+        assert_eq!(parse("{a?: X, b: function(T): U}"), object(&[("a", name("X")), ("b", TypeExpr::Function(vec![name("T"), name("U")]))], &["a"]));
         assert_eq!(parse("{\n  /** Doc; */\n  a?: X;\n  b(c: d): void;\n}"), object(&[("a", name("X")), ("b", TypeExpr::Unknown)], &["a"]));
         assert_eq!(parse("{ readonly a: X\n b: [T, U] }"), object(&members, &[]));
         assert_eq!(parse("{ readonly a: X\n b: keyof X\n c: X }"), object(&[("a", name("X")), ("b", TypeExpr::Unknown), ("c", name("X"))], &[]));
@@ -604,14 +619,14 @@ mod tests {
 
     #[test]
     fn reads_functions_and_tuples() {
-        let other = |names: &[&str]| TypeExpr::Other(names.iter().map(|n| name(n)).collect());
+        let function = |names: &[&str]| TypeExpr::Function(names.iter().map(|n| name(n)).collect());
         for ab in ["function(A): B", "[A, B]", "[A, B?]", "[a: A, ...b: B]", "(a: A) => B", "(a?: A, b: B) => void"] {
-            let TypeExpr::Other(types) = parse(ab) else { panic!("{ab}") };
+            let (TypeExpr::Function(types) | TypeExpr::Tuple(types)) = parse(ab) else { panic!("{ab}") };
             assert_eq!(types[..2], [name("A"), name("B")], "{ab}");
         }
-        assert_eq!(parse("function()"), other(&[]));
+        assert_eq!(parse("function()"), function(&[]));
         assert_eq!(parse("(A)"), name("A"));
-        assert_eq!(parse("function(new:A, B=)"), other(&["A", "B"]));
+        assert_eq!(parse("function(new:A, B=)"), function(&["A", "B"]));
     }
 
     #[test]
