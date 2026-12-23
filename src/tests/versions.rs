@@ -1,4 +1,4 @@
-use crate::versions::{Dependency, Problem, failure, parse, parse_versions, with_version};
+use crate::versions::{Dependency, Problem, difference, failure, parse, parse_versions, with_version};
 
 fn manifest(entry: &str) -> String {
     format!("{{\n  \"timeZone\": \"Asia/Jakarta\",\n  \"dependencies\": {{\n    \"libraries\": [{entry}]\n  }}\n}}")
@@ -38,6 +38,23 @@ fn missing_properties_are_added() {
     let text = manifest("{\n      \"userSymbol\": \"MASTER\",\n      \"libraryId\": \"1a\"\n    }");
     let changed = with_version(&text, "MASTER", Some(5)).unwrap();
     assert!(changed.contains("{\n      \"developmentMode\": false,\n      \"version\": \"5\",\n      \"userSymbol\""), "{changed}");
+}
+
+#[test]
+fn only_the_difference_is_edited() {
+    for (old, new, edited) in [
+        ("{ é: 57 }", "{ é: 58 }", "8"),
+        ("a\nbb\nc", "a\nb\nc", ""),
+        ("same", "same", ""),
+        ("aa", "aaa", "a"),
+        ("ab", "xy", "xy"),
+        ("57,\n x", "0,\n x", "0"),
+    ] {
+        let edit = difference(old, new);
+        assert_eq!(edit.text, edited, "{old}");
+        let at = |p| openidea_plugin::text::offset(old, p).unwrap();
+        assert_eq!(format!("{}{edited}{}", &old[..at(edit.range.start)], &old[at(edit.range.end)..]), new);
+    }
 }
 
 #[test]

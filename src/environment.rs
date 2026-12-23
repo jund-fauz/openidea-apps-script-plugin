@@ -3,6 +3,7 @@
 //! Files and folders attached to a library are read from the project they are in, and copied to
 //! the plugin's folder, so that they still work while that project is closed.
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use openidea_plugin::{Error, Project, host};
@@ -13,6 +14,8 @@ use crate::typings;
 
 const LIBRARIES: &str = "libraries";
 const PROJECT: &str = "project:";
+/// Set once `auto_enable` is what the user chose, see `libraries`.
+const AUTO_CHOSEN: &str = "auto-enable-chosen";
 const SOURCES: [&str; 4] = [".js", ".gs", ".mjs", ".cjs"];
 const DECLARATIONS: &str = ".d.ts";
 const MAX_FILES: u32 = 5000;
@@ -26,7 +29,7 @@ pub type Sources = Vec<(String, String)>;
 
 pub const BASE_INDEX: &str = "node_modules/@types/google-apps-script/index.d.ts";
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LibraryConfig {
     pub name: String,
@@ -37,6 +40,25 @@ pub struct LibraryConfig {
     /// Before 0.3.0 there was one.
     #[serde(skip_serializing)]
     pub doc_url: String,
+}
+
+impl Default for LibraryConfig {
+    fn default() -> LibraryConfig {
+        LibraryConfig {
+            name: String::new(),
+            paths: Vec::new(),
+            auto_enable: true,
+            doc_urls: Vec::new(),
+            doc_url: String::new(),
+        }
+    }
+}
+
+/// A downloaded version (`None`: HEAD) of a script.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Download {
+    pub script_id: String,
+    pub version: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,18 +73,26 @@ pub struct ProjectConfig {
     pub typed: bool,
     /// Names already imported from `appsscript.json`, so that one switched off stays off.
     pub imported: Vec<String>,
+    /// The download of each library that was used last, for when the wanted one can't be downloaded.
+    pub used: BTreeMap<String, Download>,
 }
 
 impl ProjectConfig {
-    /// Follows the libraries of `appsscript.json`: new ones are switched on, and gone ones off
-    /// unless they have files of their own. True if anything changed.
-    pub fn import(&mut self, listed: &[&str], libraries: &[LibraryConfig]) -> bool {
+    /// Follows the libraries of `appsscript.json`: gone ones are switched off unless they have files
+    /// of their own, and new ones on if `switches_on` says so. True if anything changed.
+    pub fn import(
+        &mut self,
+        listed: &[&str],
+        libraries: &[LibraryConfig],
+        switches_on: impl Fn(&LibraryConfig) -> bool,
+    ) -> bool {
         let before = self.clone();
         let (base, mut active) = (self.has_base(), std::mem::take(&mut self.active));
-        let has_files = |name: &String| libraries.iter().any(|l| l.name == *name && !l.paths.is_empty());
+        let config = |name: &str| libraries.iter().find(|l| l.name == name);
+        let has_files = |name: &str| config(name).is_some_and(|l| !l.paths.is_empty());
         active.retain(|n| listed.contains(&n.as_str()) || !before.imported.contains(n) || has_files(n));
         for name in listed.iter().filter(|n| before.imported.iter().all(|i| i != *n)) {
-            if active.iter().all(|a| a != name) {
+            if active.iter().all(|a| a != name) && config(name).is_some_and(&switches_on) {
                 active.push((*name).to_owned());
             }
         }
@@ -102,6 +132,10 @@ fn save(key: &str, value: &impl Serialize) -> Result<(), Error> {
 
 pub fn libraries() -> Vec<LibraryConfig> {
     let mut all: Vec<LibraryConfig> = load(LIBRARIES);
+    // Up to 0.10.0 an imported library was stored as not enabled automatically, though it was.
+    if host::storage::get(AUTO_CHOSEN).ok().flatten().is_none() {
+        all.iter_mut().filter(|l| l.paths.is_empty()).for_each(|l| l.auto_enable = true);
+    }
     for library in &mut all {
         let url = std::mem::take(&mut library.doc_url);
         if !url.is_empty() && library.doc_urls.is_empty() {
@@ -112,7 +146,8 @@ pub fn libraries() -> Vec<LibraryConfig> {
 }
 
 pub fn save_libraries(libraries: &[LibraryConfig]) -> Result<(), Error> {
-    save(LIBRARIES, &libraries)
+    save(LIBRARIES, &libraries)?;
+    host::storage::set(AUTO_CHOSEN, "true")
 }
 
 pub fn project_config(root: &str) -> ProjectConfig {

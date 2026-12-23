@@ -71,9 +71,17 @@ fn open(main: &mut Main, host: &MockHost, name: &str, text: &str) -> String {
 }
 
 fn titles(host: &MockHost) -> Vec<(NotificationLevel, String, String)> {
-    let plain = host.notifications().into_iter().map(|n| (n.level, n.title, n.body));
-    let actions = host.notifications_with_actions().into_iter().map(|n| n.notification).map(|n| (n.level, n.title, n.body));
-    plain.chain(actions).collect()
+    let plain = host.notifications().into_iter();
+    let actions = host.notifications_with_actions().into_iter().map(|n| n.notification);
+    let in_project = host.project_notifications().into_iter().map(|(_, n)| n.notification);
+    plain.chain(actions).chain(in_project).map(|n| (n.level, n.title, n.body)).collect()
+}
+
+/// The last notification for the project, with its buttons.
+fn last_in_project(host: &MockHost) -> openidea_plugin::mock::ActionNotification {
+    let (root, notification) = host.project_notifications().last().unwrap().clone();
+    assert_eq!(root, ROOT);
+    notification
 }
 
 fn said(host: &MockHost, title: &str, body: &str) -> bool {
@@ -501,9 +509,11 @@ fn a_failed_download_is_reported_once_and_uses_the_attached_files() {
     });
     let mut main = enabled(&host);
     download(&mut main, &host);
-    let count = |h: &MockHost| h.notifications_with_actions().len();
-    let shown = host.notifications_with_actions().last().unwrap().clone();
+    let count = |h: &MockHost| h.project_notifications().len();
+    let shown = last_in_project(&host);
+    assert_eq!(shown.notification.title, "Apps Script library versions");
     assert!(shown.notification.body.starts_with("MASTER v57: clasp is not logged in. Until it can be downloaded"));
+    assert!(shown.notification.body.contains("the library's own files are used"), "{shown:?}");
     assert_eq!(shown.actions.iter().map(|a| a.command.as_str()).collect::<Vec<_>>(), ["set-up-clasp", "retry-versions"]);
     let path = open(&mut main, &host, "Kode.js", "response()");
     assert_eq!(host.diagnostics()[&path].len(), 1);
@@ -513,6 +523,175 @@ fn a_failed_download_is_reported_once_and_uses_the_attached_files() {
     run(&mut main, &host, "retry-versions", None);
     download(&mut main, &host);
     assert_eq!(count(&host), before + 1);
+}
+
+fn with_broken_clasp(host: &MockHost) {
+    host.on_process("clasp", |_, _| {
+        Ok(ProcessOutput { status: Some(1), stdout: String::new(), stderr: "User has not enabled the Apps Script API.".into() })
+    });
+}
+
+fn library_has(host: &MockHost, name: &str) -> bool {
+    library(host, ".MASTER.js").unwrap().contains(name)
+}
+
+#[test]
+fn the_last_version_is_used_until_the_new_one_is_downloaded() {
+    let host = host();
+    with_clasp(&host);
+    let mut main = Main::default();
+    run(&mut main, &host, "enable", None);
+    download(&mut main, &host);
+    assert!(library_has(&host, "only57"));
+
+    change_manifest(&mut main, &host, &MANIFEST.replace("57", "58"));
+    assert!(menu_has(&host, "MASTER (v58, not loaded)"));
+    assert!(library_has(&host, "only57"));
+    download(&mut main, &host);
+    assert!(menu_has(&host, "MASTER (v58)") && library_has(&host, "only58"));
+
+    with_broken_clasp(&host);
+    change_manifest(&mut main, &host, &MANIFEST.replace("57", "56"));
+    download(&mut main, &host);
+    let body = last_in_project(&host).notification.body;
+    assert_eq!(body, "MASTER v56: The Apps Script API is turned off for your account. Until it can be downloaded, \
+        v58 is used instead, which may differ from the version Apps Script runs.");
+    assert!(library_has(&host, "only58"));
+    assert!(active(&host).ends_with("MASTER v58"));
+
+    // also in the next session
+    let mut main = Main::default();
+    event(&mut main, &host, Event::EditorFocused(None));
+    assert!(library_has(&host, "only58"));
+}
+
+#[test]
+fn the_latest_code_is_used_when_no_version_was() {
+    let host = host();
+    with_clasp(&host);
+    host.add_external_file(&format!("{PLUGIN_DIR}/versions/1abc_D-e/head/Code.js"), "function newest() {}");
+    host.add_file("appsscript.json", &head_manifest());
+    let mut main = Main::default();
+    run(&mut main, &host, "enable", None);
+    download(&mut main, &host);
+    openidea_plugin::host::storage::set(&format!("project:{ROOT}"), r#"{"enabled":true,"active":["MASTER"]}"#).unwrap();
+    with_broken_clasp(&host);
+    change_manifest(&mut main, &host, MANIFEST);
+    assert!(library_has(&host, "newest"));
+    download(&mut main, &host);
+    assert!(last_in_project(&host).notification.body.contains("the latest code from an earlier download is used"));
+}
+
+#[test]
+fn the_version_is_changed_in_a_manifest_with_unsaved_edits() {
+    let host = host();
+    with_clasp(&host);
+    let mut main = enabled(&host);
+    download(&mut main, &host);
+    let unsaved = MANIFEST.replacen("{", "{\n  \"timeZone\": \"Asia/Jakarta\",", 1);
+    host.open_editor(&format!("{ROOT}/appsscript.json"), "json", &unsaved, &[]);
+    host.answer_next_prompt(Some(&["56"]));
+    run(&mut main, &host, "change-version", Some("MASTER"));
+    assert_eq!(host.editor_text(), unsaved.replace("57", "56"));
+    assert_eq!(host.editor_version(), 2);
+    assert!(said(&host, "Apps Script library versions", "not saved yet"));
+    download(&mut main, &host);
+    assert!(menu_has(&host, "MASTER (v56)"));
+}
+
+#[test]
+fn changing_the_version_needs_permission() {
+    let capabilities: Vec<&str> = CAPABILITIES.into_iter().filter(|c| *c != "project.write").collect();
+    let host = host_with(&capabilities);
+    with_clasp(&host);
+    let mut main = enabled(&host);
+    host.answer_next_prompt(Some(&["56"]));
+    run(&mut main, &host, "change-version", Some("MASTER"));
+    assert!(said(&host, "Apps Script library versions", "Allow the plugin to write project files"));
+    assert_eq!(read(&host, "appsscript.json").unwrap(), MANIFEST);
+}
+
+/// A second library in the manifest.
+fn two_libraries() -> String {
+    MANIFEST.replace("    }]", "    }, {\n      \"userSymbol\": \"OTHER\",\n      \"libraryId\": \"2xyz\",\n      \"version\": \"3\"\n    }]")
+}
+
+#[test]
+fn a_library_not_enabled_automatically_stays_off() {
+    let host = host();
+    with_clasp(&host);
+    host.add_file("appsscript.json", &two_libraries());
+    configured(r#"[]"#);
+    crate::environment::save_libraries(&[crate::environment::LibraryConfig {
+        name: "MASTER".into(),
+        auto_enable: false,
+        ..Default::default()
+    }])
+    .unwrap();
+    let mut main = Main::default();
+    run(&mut main, &host, "enable", None);
+    let other = "@types/google-apps-script (from node_modules), OTHER";
+    assert_eq!(active(&host), other);
+    // nor does a change of the manifest switch it on
+    change_manifest(&mut main, &host, &two_libraries().replace("57", "58"));
+    assert_eq!(active(&host), other);
+    // what the user switches on stays on
+    run(&mut main, &host, "toggle-library", Some("MASTER"));
+    run(&mut main, &host, "enable", None);
+    assert_eq!(active(&host), format!("{other}, MASTER"));
+    run(&mut main, &host, "disable", None);
+    run(&mut main, &host, "enable", None);
+    assert_eq!(active(&host), other);
+    // importing is asking for all of them
+    run(&mut main, &host, "import-library", None);
+    assert_eq!(active(&host), format!("{other}, MASTER"));
+}
+
+#[test]
+fn one_item_is_switched_on_while_the_environment_is_off() {
+    let host = host();
+    with_clasp(&host);
+    host.add_file("appsscript.json", &two_libraries());
+    let mut main = Main::default();
+    run(&mut main, &host, "toggle-library", Some("MASTER"));
+    assert_eq!(active(&host), "MASTER");
+    // the other one is known, but off
+    assert!(menu_has(&host, "    OTHER (v3, not loaded) [auto]"));
+    run(&mut main, &host, "toggle-library", Some("MASTER"));
+    assert_eq!(host.status_items()["environment"].text, "GAS: OFF");
+    run(&mut main, &host, "toggle-base", None);
+    assert_eq!(active(&host), "@types/google-apps-script (from node_modules)");
+}
+
+#[test]
+fn libraries_of_other_projects_stay_out() {
+    let host = host();
+    configured(&format!(r#"[{{"name":"ELSEWHERE"}},{{"name":"MASTER","paths":["{LIB}"]}}]"#));
+    let mut main = Main::default();
+    run(&mut main, &host, "enable", None);
+    assert_eq!(active(&host), MASTER_ONLY);
+}
+
+#[test]
+fn imported_libraries_of_an_earlier_version_are_enabled_automatically() {
+    let host = host();
+    with_clasp(&host);
+    configured(&format!(r#"[{{"name":"MASTER","auto_enable":false}},{{"name":"MINE","paths":["{LIB}"],"auto_enable":false}}]"#));
+    run(&mut Main::default(), &host, "enable", None);
+    assert_eq!(active(&host), MASTER_ONLY);
+}
+
+#[test]
+fn disabling_twice_says_so() {
+    let host = host();
+    let mut main = Main::default();
+    run(&mut main, &host, "disable", None);
+    assert!(said(&host, "Apps Script Environment Disabled", "All Apps Script libraries are already disabled."));
+    with_clasp(&host);
+    run(&mut main, &host, "enable", None);
+    download(&mut main, &host);
+    run(&mut main, &host, "disable", None);
+    assert!(said(&host, "Apps Script Environment Disabled", &format!("Disabled libraries: {MASTER_ONLY}.")));
 }
 
 // Libraries that only appsscript.json names

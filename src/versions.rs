@@ -3,7 +3,7 @@
 //! code (HEAD, `None`) is downloaded again in every session.
 
 use openidea_plugin::host::Command;
-use openidea_plugin::{Error, Project, host};
+use openidea_plugin::{Error, Project, Range, TextEdit, host, text};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -47,7 +47,7 @@ impl Problem {
             Self::Missing => "clasp is not installed",
             Self::Outdated => "clasp is older than version 3",
             Self::NotLoggedIn => "clasp is not logged in",
-            Self::ApiDisabled => "the Apps Script API is turned off for your account",
+            Self::ApiDisabled => "The Apps Script API is turned off for your account",
             Self::Failed(message) => message,
         }
     }
@@ -172,6 +172,17 @@ pub fn with_version(text: &str, name: &str, version: Option<u32>) -> Option<Stri
     let entry = with_property(&entry, "developmentMode", if version.is_none() { "true" } else { "false" });
     let result = format!("{}{entry}{}", &text[..start], &text[end..]);
     parse(&result).iter().any(|d| d.name == name && d.version == version).then_some(result)
+}
+
+/// The one edit that turns a text into another.
+pub fn difference(old: &str, new: &str) -> TextEdit {
+    let same = |pairs: &mut dyn Iterator<Item = (char, char)>| -> usize {
+        pairs.take_while(|(a, b)| a == b).map(|(c, _)| c.len_utf8()).sum()
+    };
+    let start = same(&mut old.chars().zip(new.chars()));
+    let end = same(&mut old[start..].chars().rev().zip(new[start..].chars().rev()));
+    let range = Range { start: text::position(old, start), end: text::position(old, old.len() - end) };
+    TextEdit { range, text: new[start..new.len() - end].to_owned() }
 }
 
 // clasp

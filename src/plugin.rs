@@ -10,7 +10,7 @@ use openidea_plugin::{
     Position, Project, Range, ScriptLibraries, StatusItem, StatusMenuEntry, SubscriptionOptions, TextEdit, host, register_plugin, text,
 };
 
-use crate::environment::{self as env, LibraryConfig, ProjectConfig, is_inside, slashes};
+use crate::environment::{self as env, Download, LibraryConfig, ProjectConfig, is_inside, slashes};
 use crate::model::{Edit, File, Library, World};
 use crate::typecheck::{self, Checker, Mode};
 use crate::typings;
@@ -115,6 +115,13 @@ fn warn(title: &str, body: &str, actions: &[NotificationAction]) {
     }
 }
 
+/// Like `warn`, in a window of the project, whichever window the current call is from.
+fn warn_in(project: &Project, title: &str, body: &str, actions: &[NotificationAction]) {
+    if project.notify(NotificationLevel::Warning, title, body, actions).is_err() {
+        warn(title, body, actions);
+    }
+}
+
 fn root_of(project: &Project) -> Result<String, Error> {
     project.root().map(|r| slashes(&r))
 }
@@ -168,11 +175,23 @@ impl Main {
         self.manifests.get(root)?.iter().find(|d| d.name == name)
     }
 
-    /// The downloaded library the project uses in place of the library's attached files. For the
-    /// latest code, those come first while they can be read.
-    fn pin(&self, root: &str, name: &str) -> Option<&Dependency> {
-        let is_used = |d: &&Dependency| d.version.is_some() || !has_files(name);
-        self.dependency(root, name).filter(is_used).filter(|d| versions::is_downloaded(&d.script_id, d.version))
+    /// The download the project uses in place of the library's attached files. For the latest code,
+    /// those come first while they can be read. Until the version of the manifest is downloaded,
+    /// this is the one that was used last, or else the latest code.
+    fn pin(&self, root: &str, name: &str) -> Option<Dependency> {
+        let wanted = self.dependency(root, name).filter(|d| d.version.is_some() || !has_files(name))?;
+        let is_there = |version: &Option<u32>| versions::is_downloaded(&wanted.script_id, *version);
+        if is_there(&wanted.version) {
+            return Some(wanted.clone());
+        }
+        let used = env::project_config(root).used.remove(name).filter(|u| u.script_id == wanted.script_id);
+        let version = used.map(|u| u.version).into_iter().chain([None]).find(is_there)?;
+        Some(Dependency { version, ..wanted.clone() })
+    }
+
+    /// Whether the version of the manifest is there, rather than an earlier one.
+    fn is_loaded(&self, root: &str, name: &str) -> bool {
+        self.pin(root, name).is_some_and(|pin| Some(&pin) == self.dependency(root, name))
     }
 
     /// The name with the version the project uses, such as `MASTER v57`.
@@ -185,9 +204,9 @@ impl Main {
 
     fn version_text(&self, root: &str, name: &str) -> Option<String> {
         Some(match self.dependency(root, name)?.version {
-            None if self.pin(root, name).is_some() || has_files(name) => "HEAD".into(),
+            None if has_files(name) || self.is_loaded(root, name) => "HEAD".into(),
             None => "HEAD, not loaded".into(),
-            Some(v) if self.pin(root, name).is_some() => format!("v{v}"),
+            Some(v) if self.is_loaded(root, name) => format!("v{v}"),
             Some(v) => format!("v{v}, not loaded"),
         })
     }
@@ -210,7 +229,7 @@ impl Main {
             self.manifests.insert(root.clone(), manifest.map(|t| versions::parse(&t)).unwrap_or_default());
         }
         if config.enabled && is_known {
-            self.import_listed(&root, &mut config)?;
+            self.import_listed(&root, &mut config, |l| l.auto_enable)?;
         }
         if !config.enabled {
             self.checkers.remove(&root);
@@ -223,9 +242,22 @@ impl Main {
         let configs = env::libraries();
         let active: Vec<_> = configs.iter().filter(|l| config.active.contains(&l.name)).collect();
         let mut libraries = Vec::new();
+        let used = config.used.clone();
         for library in &active {
-            let pin = self.pin(&root, &library.name).cloned();
+            let name = &library.name;
+            let pin = self.pin(&root, name);
+            match (&pin, self.dependency(&root, name)) {
+                (Some(d), Some(wanted)) if d == wanted => {
+                    let download = Download { script_id: d.script_id.clone(), version: d.version };
+                    config.used.insert(name.clone(), download);
+                }
+                (None, Some(Dependency { version: None, .. })) => drop(config.used.remove(name)),
+                _ => {}
+            }
             libraries.push(self.library(library, pin.as_ref()));
+        }
+        if config.used != used {
+            env::save_project(&root, &config)?;
         }
         let is_library = |path: &str| active.iter().any(|l| l.paths.iter().any(|p| is_inside(path, p)));
         let files = env::scripts(project, &root, "", false)
@@ -257,8 +289,14 @@ impl Main {
         Ok(())
     }
 
-    /// Imports the libraries the manifest lists, unless they already were.
-    fn import_listed(&self, root: &str, config: &mut ProjectConfig) -> Result<(), Error> {
+    /// Imports the libraries the manifest lists, unless they already were, and switches on those that
+    /// `switches_on` says.
+    fn import_listed(
+        &self,
+        root: &str,
+        config: &mut ProjectConfig,
+        switches_on: fn(&LibraryConfig) -> bool,
+    ) -> Result<(), Error> {
         let mut libraries = env::libraries();
         let before = libraries.len();
         let mut listed = Vec::new();
@@ -277,7 +315,7 @@ impl Main {
         if libraries.len() != before {
             env::save_libraries(&libraries)?;
         }
-        if config.import(&listed, &libraries) {
+        if config.import(&listed, &libraries, switches_on) {
             env::save_project(root, config)?;
         }
         Ok(())
@@ -529,31 +567,51 @@ impl Main {
     fn set_enabled(&mut self, project: &Project, on: bool) -> Result<(), Error> {
         let root = root_of(project)?;
         let mut config = env::project_config(&root);
-        let before = self.active_labels(project, &root, &config);
-        let libraries = env::libraries();
-        let auto = libraries.iter().filter(|l| on && l.auto_enable).map(|l| l.name.clone()).collect();
-        config.switch(on, auto);
-        config.imported.clear();
-        self.set_environment(project, &config)?;
-        let config = env::project_config(&root);
         if !on {
-            info("Apps Script Environment Disabled", &format!("Disabled libraries: {}.", before.join(", ")));
+            let base = config.has_base().then(|| env::base_label(project).to_owned());
+            let before: Vec<_> = base.into_iter().chain(std::mem::take(&mut config.active)).collect();
+            config.switch(false, Vec::new());
+            self.set_environment(project, &config)?;
+            let body = if before.is_empty() {
+                "All Apps Script libraries are already disabled.".to_owned()
+            } else {
+                format!("Disabled libraries: {}.", before.join(", "))
+            };
+            info("Apps Script Environment Disabled", &body);
             return Ok(());
         }
+        self.import_listed(&root, &mut config, |_| false)?;
+        let mut active = std::mem::take(&mut config.active);
+        for library in env::libraries().into_iter().filter(|l| l.auto_enable) {
+            // one without files is only what the manifest says it is
+            let is_here = config.imported.contains(&library.name) || !library.paths.is_empty();
+            if is_here && !active.contains(&library.name) {
+                active.push(library.name);
+            }
+        }
+        config.switch(true, active);
+        self.set_environment(project, &config)?;
+        let config = env::project_config(&root);
         request_versions();
         let title = "Apps Script Environment Enabled";
         let body = format!("Active libraries: {}.", self.active_labels(project, &root, &config).join(", "));
         if self.connect_and_tell(project, title, &body)? {
             return Ok(());
         }
-        let hint = if config.active.is_empty() { "\nLibraries are imported once appsscript.json lists them." } else { "" };
+        let is_unlisted = config.active.is_empty() && self.managed(&root).is_empty();
+        let hint = if is_unlisted { "\nLibraries are imported once appsscript.json lists them." } else { "" };
         info(title, &format!("{body}{hint}"));
         Ok(())
     }
 
     /// Switches one library, or with `None` the Apps Script types, and nothing else.
     fn toggle(&mut self, project: &Project, name: Option<&str>) -> Result<(), Error> {
-        let mut config = env::project_config(&root_of(project)?);
+        let root = root_of(project)?;
+        let mut config = env::project_config(&root);
+        if !config.enabled {
+            // else the manifest's libraries are new to the project, and all go on
+            self.import_listed(&root, &mut config, |_| false)?;
+        }
         let mut base = config.has_base();
         let mut active = std::mem::take(&mut config.active);
         match name {
@@ -674,32 +732,43 @@ impl Main {
                             self.fresh.insert(library.script_id);
                         }
                     }
-                    Err(problem) => failures.push((format!("{label}: {}", problem.text()), problem)),
+                    Err(problem) => failures.push((library.name, format!("{label}: {}", problem.text()), problem)),
                 }
             }
             if downloaded {
                 self.load_all();
                 let _ = project.refresh_line_markers(None);
             }
-            self.report(&root, &failures);
+            self.report(&project, &root, &failures);
         }
     }
 
-    fn report(&mut self, root: &str, failures: &[(String, Problem)]) {
-        let messages: BTreeSet<String> = failures.iter().map(|(m, _)| m.clone()).collect();
+    fn report(&mut self, project: &Project, root: &str, failures: &[(String, String, Problem)]) {
+        let messages: BTreeSet<String> = failures.iter().map(|(_, message, _)| message.clone()).collect();
         let before = self.reported.insert(root.to_owned(), messages.clone()).unwrap_or_default();
         if messages.is_subset(&before) {
             return;
         }
-        let body = format!(
-            "{}. Until it can be downloaded, an earlier copy is used if there is one, which may differ from what Apps Script runs.",
-            messages.into_iter().collect::<Vec<_>>().join("; ")
-        );
+        let explain = |(name, message, _): &(String, String, Problem)| {
+            format!("{message}. Until it can be downloaded, {}.", self.used_instead(root, name))
+        };
+        let body = failures.iter().map(explain).collect::<Vec<_>>().join("\n");
         let retry = NotificationAction::new("Retry", "retry-versions");
-        notify_problem(&body, failures.iter().any(|(_, p)| p.needs_setup()), retry);
+        notify_problem(project, &body, failures.iter().any(|(.., p)| p.needs_setup()), retry);
     }
 
-    fn change_version(&mut self, project: &Project, name: Option<&str>) -> Result<(), Error> {
+    /// What the project uses of a library that could not be downloaded.
+    fn used_instead(&self, root: &str, name: &str) -> String {
+        let used = match self.pin(root, name) {
+            Some(Dependency { version: Some(version), .. }) => format!("v{version} is used"),
+            Some(_) => "the latest code from an earlier download is used".into(),
+            None if has_files(name) => "the library's own files are used".into(),
+            None => return "nothing in it is known".into(),
+        };
+        format!("{used} instead, which may differ from the version Apps Script runs")
+    }
+
+    fn change_version(&mut self, project: &Project, ctx: &Invocation, name: Option<&str>) -> Result<(), Error> {
         let root = root_of(project)?;
         let mut libraries = self.managed(&root);
         if let Some(name) = name {
@@ -725,7 +794,7 @@ impl Main {
             Err(problem) => {
                 let body = format!("Cannot list the versions of {name}: {}.", problem.text());
                 let retry = NotificationAction::new("Retry", "change-version").argument(name);
-                notify_problem(&body, problem.needs_setup(), retry);
+                notify_problem(project, &body, problem.needs_setup(), retry);
                 return Ok(());
             }
         };
@@ -751,11 +820,12 @@ impl Main {
         let Some((path, text)) = changed else {
             return Err(Error::Invalid(format!("The entry of {name} in appsscript.json could not be changed.")));
         };
-        match project.write_file(&path, &text) {
+        match write_manifest(project, ctx, &path, &text) {
             Ok(()) => {}
             Err(Error::Denied(_)) => {
                 let actions = [NotificationAction::new("Permissions", "show-permissions")];
-                warn(VERSIONS_TITLE, "Allow the plugin to write project files to change appsscript.json.", &actions);
+                let body = "Allow the plugin to write project files and to edit open files to change appsscript.json.";
+                warn(VERSIONS_TITLE, body, &actions);
                 return Ok(());
             }
             Err(e) => return Err(e),
@@ -861,6 +931,8 @@ impl Main {
         for library in &listed {
             self.fresh.remove(&library.script_id);
         }
+        self.manifests.insert(root.clone(), listed);
+        self.import_listed(&root, &mut config, |_| true)?;
         self.reported.remove(&root);
         self.set_environment(project, &config)?;
         request_versions();
@@ -1029,12 +1101,34 @@ impl Main {
     }
 }
 
-const VERSIONS_TITLE: &str = "Apps Script libraries";
+const VERSIONS_TITLE: &str = "Apps Script library versions";
 const IMPORT: &str = "Import Libraries from appsscript.json";
 
 /// The types of Google's services are needed: without them each use of `SpreadsheetApp` is an error.
 fn checks_types(state: &State) -> bool {
     typecheck::mode() != Mode::Off && state.config.has_base()
+}
+
+/// Changes the manifest: its file, which an editor without unsaved edits follows as one undoable
+/// change, or else the text with the unsaved edits, which the plugin can't save.
+fn write_manifest(project: &Project, ctx: &Invocation, path: &str, text: &str) -> Result<(), Error> {
+    let refused = match project.write_file(path, text) {
+        Err(e @ Error::Invalid(_)) => e,
+        done => return done,
+    };
+    let full = absolute(&root_of(project)?, path);
+    let editor = ctx.editor().filter(|e| slashes(&e.path()) == full);
+    let document = match &editor {
+        Some(editor) => editor.document()?,
+        None => project.document(path).map_err(|_| refused)?,
+    };
+    let edits = [versions::difference(&document.text, text)];
+    match editor {
+        Some(editor) => editor.apply_edits(document.version, &edits)?,
+        None => project.apply_document_edits(path, document.version, &edits)?,
+    };
+    info(VERSIONS_TITLE, "appsscript.json had unsaved edits, so its new version is not saved yet either.");
+    Ok(())
 }
 
 fn absolute(root: &str, path: &str) -> String {
@@ -1111,13 +1205,13 @@ fn request_versions() {
     let _ = host::schedule(VERSIONS, START_DELAY_MS);
 }
 
-fn notify_problem(body: &str, needs_setup: bool, retry: NotificationAction) {
+fn notify_problem(project: &Project, body: &str, needs_setup: bool, retry: NotificationAction) {
     let mut actions = Vec::new();
     if needs_setup {
         actions.push(NotificationAction::new("Set up clasp...", "set-up-clasp"));
     }
     actions.push(retry);
-    warn(VERSIONS_TITLE, body, &actions);
+    warn_in(project, VERSIONS_TITLE, body, &actions);
 }
 
 /// The configuration a project's own one can extend.
@@ -1374,7 +1468,7 @@ impl Main {
             ("manage", _) => self.manage(&needed()?, ctx),
             ("import-library", _) => self.import_libraries(&needed()?),
             ("configure", _) => self.configure(project.as_ref()),
-            ("change-version", name) => self.change_version(&needed()?, name),
+            ("change-version", name) => self.change_version(&needed()?, ctx, name),
             ("set-up-clasp", _) => self.set_up_clasp(&needed()?),
             ("retry-versions", _) => {
                 self.reported.clear();
