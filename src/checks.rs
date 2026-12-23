@@ -10,6 +10,16 @@ use crate::types::{Ty, union};
 
 pub const ENUM: &str = "jsdoc-string-enum";
 pub const FLATTENED: &str = "flattened-rest";
+const UNKNOWN_KEY: &str = "Unknown key ";
+
+/// A problem the TypeScript compiler finds as well. It doesn't look for unknown keys in what a callback returns.
+pub fn is_type_mismatch(d: &Diagnostic) -> bool {
+    match d.code.as_deref() {
+        Some(ENUM) => true,
+        Some(FLATTENED) => !d.message.starts_with(UNKNOWN_KEY),
+        _ => false,
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Labels {
@@ -173,7 +183,7 @@ impl<'a> Check<'a> {
         let mut unknown = Vec::new();
         self.unknown_keys(argument, item, &mut unknown);
         for (node, key) in &unknown {
-            let message = format!("Unknown key '{key}' in an object for parameter type {}", item.text());
+            let message = format!("{UNKNOWN_KEY}'{key}' in an object for parameter type {}", item.text());
             self.report(*node, FLATTENED, message);
         }
         let actual = match argument.kind() {

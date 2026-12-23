@@ -12,6 +12,7 @@ use openidea_plugin::{
 
 use crate::environment::{self as env, LibraryConfig, ProjectConfig, is_inside, slashes};
 use crate::model::{Edit, File, Library, World};
+use crate::typecheck::{self, Checker, Mode};
 use crate::typings;
 use crate::versions::{self, Dependency, Problem};
 use crate::{checks, completion, hints, imports};
@@ -19,6 +20,7 @@ use crate::{checks, completion, hints, imports};
 const STATUS: &str = "environment";
 const START: &str = "start";
 const VERSIONS: &str = "versions";
+const TYPES: &str = "types";
 /// The host refuses shorter timers.
 const START_DELAY_MS: u32 = 250;
 const TYPE_DELAY_MS: u32 = 300;
@@ -26,6 +28,10 @@ const TYPE_DELAY_MS: u32 = 300;
 const MAX_MENU_LIBRARIES: usize = 25;
 /// The host watches at most 32 paths.
 const MAX_WATCHED: usize = 32;
+/// The host runs at most 8 processes of a plugin.
+const MAX_CHECKERS: usize = 6;
+/// Remembers that the user was told about the permission to run Node.js.
+const TOLD_NODE: &str = "told-node";
 const NODE_URL: &str = "https://nodejs.org/en/download";
 const API_URL: &str = "https://script.google.com/home/usersettings";
 const INSTALL_CLASP: &str = "npm install -g @google/clasp";
@@ -40,6 +46,10 @@ struct State {
     files: BTreeMap<String, Rc<File>>,
     libraries: Vec<Rc<Library>>,
     types: Vec<Rc<File>>,
+    /// The project's own `.d.ts` files.
+    declarations: Vec<String>,
+    /// The folders with an `appsscript.json`: each is a script with globals of its own.
+    scripts: Vec<String>,
     /// The language server has the plugin's types, as no configuration of the project is in the way.
     typed: bool,
 }
@@ -60,6 +70,8 @@ pub struct Main {
     reported: BTreeMap<String, BTreeSet<String>>,
     /// Folders outside the projects that are watched, by project.
     watched: BTreeMap<String, BTreeSet<String>>,
+    /// The type checkers of the projects, by root.
+    checkers: BTreeMap<String, Checker>,
 }
 
 /// A `jsconfig.json` or `tsconfig.json` in the project, which the IDE uses instead of the plugin's
@@ -120,6 +132,12 @@ fn key_of(root: &str) -> String {
 impl State {
     fn world<'a>(&'a self, file: &'a File) -> World<'a> {
         World { file, project: &self.files, libraries: &self.libraries, types: &self.types }
+    }
+
+    /// The folder whose files share their globals with a file: that of the manifest, or else the project's.
+    fn script_of<'a>(&'a self, root: &'a str, path: &str) -> &'a str {
+        let folders = self.scripts.iter().filter(|f| is_inside(path, f));
+        folders.max_by_key(|f| f.len()).map_or(root, String::as_str)
     }
 }
 
@@ -195,6 +213,7 @@ impl Main {
             self.import_listed(&root, &mut config)?;
         }
         if !config.enabled {
+            self.checkers.remove(&root);
             if self.projects.remove(&root).is_some() {
                 clear_problems(&root);
             }
@@ -215,9 +234,13 @@ impl Main {
             .filter_map(|p| env::read_script(project, &p))
             .map(|f| (f.path.clone(), Rc::new(f)))
             .collect();
+        let mut declarations = env::scripts(project, &root, "", true);
+        declarations.retain(|p| p.ends_with(".d.ts") && !is_library(&slashes(p)));
+        let declarations = declarations.iter().map(|p| absolute(&root, p)).collect();
         let types = if config.has_base() { env::read_base_types(project) } else { Vec::new() };
         let is_old = std::mem::take(&mut config.typed);
-        let mut state = State { config, files, libraries, types, typed: false };
+        let scripts = script_folders(project, &root);
+        let mut state = State { config, files, libraries, types, declarations, scripts, typed: false };
         match self.connect(project, &root, &state) {
             Ok(()) => state.typed = gets_types(project, &root),
             Err(e) => host::log(openidea_plugin::LogLevel::Warn, &format!("types of {root}: {e}")),
@@ -229,6 +252,7 @@ impl Main {
             }
         }
         self.projects.insert(root.clone(), state);
+        self.checkers.entry(root.clone()).or_default().changed();
         self.check(&root);
         Ok(())
     }
@@ -285,7 +309,7 @@ impl Main {
         let mut stale = false;
         let mut manifest = false;
         for path in paths {
-            let absolute = if is_inside(&slashes(path), root) { slashes(path) } else { format!("{root}/{}", slashes(path)) };
+            let absolute = absolute(root, path);
             let name = absolute.rsplit('/').next().unwrap_or_default();
             manifest |= name == versions::MANIFEST || name == versions::CLASP_FILE;
             for library in &configs {
@@ -294,6 +318,9 @@ impl Main {
                 }
             }
             let Some(state) = self.projects.get_mut(root) else { continue };
+            if absolute.ends_with(".d.ts") && !absolute.contains("/node_modules/") {
+                manifest = true;
+            }
             let is_active = |l: &&LibraryConfig| state.config.active.contains(&l.name);
             let mut active = configs.iter().filter(is_active);
             if !env::is_script(&absolute)
@@ -317,7 +344,11 @@ impl Main {
         if stale {
             self.load_all();
         }
-        changed || stale || manifest
+        let changed = changed || stale || manifest;
+        if changed && let Some(checker) = self.checkers.get_mut(root) {
+            checker.changed();
+        }
+        changed
     }
 
     // Problems
@@ -337,11 +368,102 @@ impl Main {
             let mut found = imports::diagnostics(world);
             found.extend(checks::diagnostics(world));
             found.retain(|d| d.code.as_deref().is_none_or(is_on));
+            if let Some(checker) = self.checkers.get(root).filter(|_| checks_types(state)) {
+                if checker.is_active() {
+                    // the compiler reports them too
+                    found.retain(|d| !checks::is_type_mismatch(d));
+                }
+                found.extend(checker.diagnostics(&path, &file.tree.text));
+                if checker.needs(&path, &file.tree.text) || checker.is_waiting() {
+                    let _ = host::schedule(TYPES, START_DELAY_MS);
+                }
+            }
             for d in &mut found {
                 d.source = Some("Apps Script".into());
             }
             let _ = host::publish_diagnostics(&editor.path, &found);
         }
+    }
+
+    // The TypeScript compiler
+
+    /// Shows the answers of the type checkers, and asks them about the open files they don't know yet.
+    fn check_types(&mut self) {
+        for root in self.projects.keys().cloned().collect::<Vec<_>>() {
+            let Some(checker) = self.checkers.get_mut(&root) else { continue };
+            let found = checker.collect();
+            if let Some(reason) = found.stopped {
+                self.report_types(&reason, false);
+            }
+            if found.changed {
+                self.check(&root);
+            }
+            if let Err(e) = self.ask_for_types(&root) {
+                let checker = self.checkers.entry(root.clone()).or_default();
+                let (is_denied, is_missing) = (matches!(e, Error::Denied(_)), is_not_installed(&e));
+                if is_denied || is_missing {
+                    // trying again doesn't help until something changes
+                    while checker.stop(e.to_string()).is_none() {}
+                    let reason = if is_denied { "the plugin is not allowed to run Node.js" } else { "Node.js was not found" };
+                    self.report_types(reason, true);
+                } else if let Some(reason) = checker.stop(e.to_string()) {
+                    self.report_types(&reason, false);
+                }
+            }
+            if self.checkers.get(&root).is_some_and(Checker::is_waiting) {
+                let _ = host::schedule(TYPES, START_DELAY_MS);
+            }
+        }
+    }
+
+    /// Asks about one open file, unless an answer is still to come.
+    fn ask_for_types(&mut self, root: &str) -> Result<(), Error> {
+        let (Some(state), Some(checker)) = (self.projects.get(root), self.checkers.get(root)) else { return Ok(()) };
+        if !checks_types(state) || checker.is_waiting() {
+            return Ok(());
+        }
+        let Some(project) = host::project_of(root) else { return Ok(()) };
+        let mut open = BTreeMap::new();
+        let mut wanted = None;
+        for editor in host::open_editors().unwrap_or_default() {
+            let path = slashes(&editor.path);
+            if !(env::is_script(&path) || path.ends_with(".d.ts")) || self.state_of(&path).is_none_or(|(r, _)| r != root) {
+                continue;
+            }
+            let Ok(text) = project.read_file(&editor.path) else { continue };
+            let is_checked = path.ends_with(".js") || path.ends_with(".gs");
+            if wanted.is_none() && is_checked && checker.needs(&path, &text) && File::parse(&path, &text).is_some() {
+                wanted = Some((path.clone(), text.clone()));
+            }
+            open.insert(path, text);
+        }
+        let Some((path, text)) = wanted else { return Ok(()) };
+        let folder = slashes(&host::fs::plugin_dir()?);
+        let request = type_request(state, &project, root, &folder, &path, open);
+        let others = self.checkers.iter().filter(|(r, c)| *r != root && c.is_running()).count();
+        if others >= MAX_CHECKERS
+            && let Some(other) = self.checkers.iter_mut().find(|(r, c)| *r != root && c.is_running())
+        {
+            other.1.pause();
+        }
+        self.checkers.entry(root.to_owned()).or_default().ask(&project, &folder, request, &text)
+    }
+
+    /// Says why types aren't checked. What the user has to set up is only said once.
+    fn report_types(&self, reason: &str, is_setup: bool) {
+        if is_setup {
+            if host::storage::get(TOLD_NODE).ok().flatten().is_some_and(|told| told == reason) {
+                return;
+            }
+            let _ = host::storage::set(TOLD_NODE, reason);
+        }
+        let body = format!("{reason}. Type checking runs the TypeScript compiler in Node.js; it can be switched off in the settings.");
+        let body = body[..1].to_uppercase() + &body[1..];
+        let actions = [
+            NotificationAction::new("Permissions", "show-permissions"),
+            NotificationAction::new("Settings", "show-settings"),
+        ];
+        warn("Apps Script types are not checked", &body, &actions[usize::from(!is_setup)..]);
     }
 
     // Types for the language server
@@ -903,6 +1025,75 @@ impl Main {
 const VERSIONS_TITLE: &str = "Apps Script libraries";
 const IMPORT: &str = "Import Libraries from appsscript.json";
 
+/// The types of Google's services are needed: without them each use of `SpreadsheetApp` is an error.
+fn checks_types(state: &State) -> bool {
+    typecheck::mode() != Mode::Off && state.config.has_base()
+}
+
+fn absolute(root: &str, path: &str) -> String {
+    let path = slashes(path);
+    if is_inside(&path, root) { path } else { format!("{root}/{path}") }
+}
+
+fn is_not_installed(e: &Error) -> bool {
+    matches!(e, Error::NotFound(_)) || e.to_string().contains("was not found on PATH")
+}
+
+/// The folders of a project that have an `appsscript.json`.
+fn script_folders(project: &Project, root: &str) -> Vec<String> {
+    let found = project.find_files(&format!("**/{}", versions::MANIFEST), 100).unwrap_or_default();
+    let found = found.iter().map(|p| absolute(root, p)).filter(|p| !p.contains("/node_modules/"));
+    found.filter_map(|p| Some(p.rsplit_once('/')?.0.to_owned())).collect()
+}
+
+/// What the type checker needs to check a file. `open` has the text of the open files.
+fn type_request(
+    state: &State,
+    project: &Project,
+    root: &str,
+    folder: &str,
+    path: &str,
+    open: BTreeMap<String, String>,
+) -> typecheck::Request {
+    let script = state.script_of(root, path);
+    let sources = state.files.keys().chain(&state.declarations);
+    let mut sources: Vec<String> =
+        sources.filter(|p| p.ends_with(".js") || p.ends_with(".gs") || p.ends_with(".d.ts")).cloned().collect();
+    // a library's own files are a project like any other, and so is a file that is new
+    sources.push(path.to_owned());
+    sources.retain(|p| state.script_of(root, p) == script);
+    sources.sort();
+    sources.dedup();
+    let mut overlays = open;
+    let mut libraries = Vec::new();
+    for library in state.libraries.iter().filter(|l| !l.holds(path)) {
+        for file in &library.files {
+            // the copy of a folder that isn't open, or files the process may not find
+            if !is_inside(&file.path, folder) && !overlays.contains_key(&file.path) {
+                overlays.insert(file.path.clone(), file.tree.text.to_string());
+            }
+        }
+        let files = library.files.iter().map(|f| f.path.clone()).collect();
+        libraries.push(typecheck::Library { name: library.name.clone(), files });
+    }
+    let types = if env::has_base_types(project) {
+        format!("{root}/{}", env::BASE_INDEX)
+    } else {
+        format!("{folder}/{}", typings::BUNDLED_NAME)
+    };
+    let manifest = project.read_file(&format!("{script}/{}", versions::MANIFEST)).unwrap_or_default();
+    typecheck::Request {
+        id: 0,
+        file: path.to_owned(),
+        project: sources,
+        types: vec![types],
+        libraries,
+        services: versions::parse_services(&manifest),
+        strict: typecheck::mode() == Mode::Strict,
+        overlays,
+    }
+}
+
 /// Whether the library has attached files that can be read now.
 fn has_files(name: &str) -> bool {
     env::libraries().iter().any(|l| l.name == name && env::has_readable_files(l))
@@ -1087,6 +1278,7 @@ impl Plugin for Main {
                     self.download_versions();
                     recheck = true;
                 }
+                Event::Timer(id) if id == TYPES => self.check_types(),
                 Event::WatchedFilesChanged(batch) => {
                     let paths = || [&batch.created, &batch.modified, &batch.removed].into_iter().flatten().map(|p| slashes(p));
                     for library in env::libraries() {
@@ -1112,6 +1304,7 @@ impl Plugin for Main {
                     self.seen.remove(&slashes(root));
                     self.manifests.remove(&slashes(root));
                     self.watched.remove(&slashes(root));
+                    self.checkers.remove(&slashes(root));
                 }
                 Event::Other { kind, data } if kind == EventKind::FileClosed.name() => {
                     if let Ok(path) = serde_json::from_str::<String>(data)
@@ -1120,7 +1313,11 @@ impl Plugin for Main {
                         let _ = host::publish_diagnostics(&path, &[]);
                     }
                 }
-                Event::Other { kind, .. } if kind == EventKind::SettingsChanged.name() => recheck = true,
+                Event::Other { kind, .. } if kind == EventKind::SettingsChanged.name() => {
+                    let _ = host::storage::delete(TOLD_NODE);
+                    self.checkers.values_mut().for_each(Checker::retry);
+                    recheck = true;
+                }
                 _ => {}
             }
         }

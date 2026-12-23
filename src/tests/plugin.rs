@@ -634,3 +634,34 @@ fn importing_needs_a_manifest_with_libraries() {
     run(&mut main, &host, "import-library", None);
     assert!(said(&host, "Apps Script", "lists no libraries"));
 }
+
+fn with_node() -> MockHost {
+    let mut capabilities = CAPABILITIES.to_vec();
+    capabilities.push("process:node");
+    host_with(&capabilities)
+}
+
+#[test]
+fn types_are_checked_by_a_timer() {
+    let host = with_node();
+    let mut main = enabled(&host);
+    open(&mut main, &host, "Kode.js", "missing()");
+    assert!(host.timers().contains_key("types"));
+    event(&mut main, &host, Event::Timer("types".into()));
+    assert!(!said(&host, "Apps Script types are not checked", ""));
+    // the answer is still to come
+    assert!(host.timers().contains_key("types"));
+}
+
+#[test]
+fn a_refusal_to_run_node_is_said_once() {
+    let host = host();
+    let mut main = enabled(&host);
+    open(&mut main, &host, "Kode.js", "missing()");
+    event(&mut main, &host, Event::Timer("types".into()));
+    open(&mut main, &host, "Other.js", "missing()");
+    event(&mut main, &host, Event::Timer("types".into()));
+    let told = host.notifications().iter().filter(|n| n.title == "Apps Script types are not checked").count();
+    assert_eq!(told, 1);
+    assert!(said(&host, "Apps Script types are not checked", "not allowed to run Node.js"));
+}

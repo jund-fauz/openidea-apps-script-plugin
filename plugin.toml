@@ -1,19 +1,19 @@
 id = "jund-fauz.apps-script"
 name = "Apps Script Environment"
-version = "0.9.2"
+version = "0.10.0"
 description = "Google Apps Script support per project: libraries with completion, automatic imports and checks, spreadsheet hints, and JSDoc string enums."
 authors = ["jund-fauz"]
 license = "GPL-3.0-only"
 categories = ["tools"]
 icon = "icon.svg"
-change-notes = "0.9.2: the GAS menu names the packages and versions of the types in use. 0.9.1: the hint above a function names the spreadsheet before the sheet. 0.9.0: the Apps Script types that come with the plugin have the newer Sheets and Drive schemas and fields of @jund-fauz/google-apps-script-types, which @types/google-apps-script lacks. 0.8.0: types and libraries reach the editor directly, without a jsconfig.json in the project; delete the one an earlier version made. This needs OpenIDEA 0.1.63 and a new permission. The setting for a folder of Apps Script types is gone. 0.7.0: the plugin has an icon. 0.6.0: libraries are imported from appsscript.json and downloaded with clasp, also their latest code (HEAD), so no folder has to be chosen or opened. 0.5.0: the optional permission for one fixed folder is gone; open a library as a project once so that it can be read. 0.4.0: the plugin id is now jund-fauz.apps-script, so remove the old internal-tools.apps-script after installing this one. 0.3.0: library versions follow appsscript.json, downloaded with clasp; enabling the environment connects the types by itself; libraries in an allowed folder need no open project; the Apps Script types can be switched on their own; completion, checks, Optimize Imports and hints follow the JetBrains plugin more closely, and library sources are checked too. 0.2.0: the Apps Script types come with the plugin, so nothing has to be installed in a project; projects are read right after the start. 0.1.0: first version, ported from the JetBrains plugin Apps Script Environment."
+change-notes = "0.10.0: scripts are checked with the TypeScript compiler, like in the JetBrains plugin 2.4.0, with types from JSDoc, Google's services and the libraries. This runs Node.js, for which there is a new optional permission; the settings have off, on and strict. 0.9.2: the GAS menu names the packages and versions of the types in use. 0.9.1: the hint above a function names the spreadsheet before the sheet. 0.9.0: the Apps Script types that come with the plugin have the newer Sheets and Drive schemas and fields of @jund-fauz/google-apps-script-types, which @types/google-apps-script lacks. 0.8.0: types and libraries reach the editor directly, without a jsconfig.json in the project; delete the one an earlier version made. This needs OpenIDEA 0.1.63 and a new permission. The setting for a folder of Apps Script types is gone. 0.7.0: the plugin has an icon. 0.6.0: libraries are imported from appsscript.json and downloaded with clasp, also their latest code (HEAD), so no folder has to be chosen or opened. 0.5.0: the optional permission for one fixed folder is gone; open a library as a project once so that it can be read. 0.4.0: the plugin id is now jund-fauz.apps-script, so remove the old internal-tools.apps-script after installing this one. 0.3.0: library versions follow appsscript.json, downloaded with clasp; enabling the environment connects the types by itself; libraries in an allowed folder need no open project; the Apps Script types can be switched on their own; completion, checks, Optimize Imports and hints follow the JetBrains plugin more closely, and library sources are checked too. 0.2.0: the Apps Script types come with the plugin, so nothing has to be installed in a project; projects are read right after the start. 0.1.0: first version, ported from the JetBrains plugin Apps Script Environment."
 engines.openidea = "^1.26"
 wasm = "dist/plugin.wasm"
 activation = ["on-startup-finished"]
 
 [capabilities]
 required = ["project.read", "project.structure", "editor.read", "storage", "events"]
-optional = ["editor.write", "project.write", "process:clasp", "clipboard"]
+optional = ["editor.write", "project.write", "process:clasp", "process:node", "clipboard"]
 
 [capabilities.reasons]
 "project.read" = "Reads the scripts of the project and of library folders you attach."
@@ -24,6 +24,7 @@ optional = ["editor.write", "project.write", "process:clasp", "clipboard"]
 "editor.write" = "Runs Optimize Apps Script Imports."
 "project.write" = "Changes a library's version in appsscript.json when you choose one."
 "process:clasp" = "Downloads the libraries appsscript.json names, and lists their versions."
+"process:node" = "Checks types with the TypeScript compiler that comes with OpenIDEA."
 "clipboard" = "Copies the commands that install clasp and log in."
 
 [contributes.settings]

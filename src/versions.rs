@@ -96,6 +96,13 @@ pub fn parse(text: &str) -> Vec<Dependency> {
     out
 }
 
+/// The names of the advanced services a manifest turns on, such as `Sheets`.
+pub fn parse_services(text: &str) -> Vec<String> {
+    let manifest = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')).unwrap_or_default();
+    let services = manifest.pointer("/dependencies/enabledAdvancedServices").and_then(Value::as_array);
+    services.into_iter().flatten().filter_map(|s| string(s, "userSymbol")).collect()
+}
+
 /// The path and text of the project's manifest: in the `rootDir` of `.clasp.json`, the project
 /// folder, or its `src`.
 pub fn read_manifest(project: &Project) -> Option<(String, String)> {

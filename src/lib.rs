@@ -10,6 +10,7 @@ mod jsdoc;
 mod model;
 mod parse;
 mod plugin;
+mod typecheck;
 mod types;
 mod typings;
 mod versions;
