@@ -1,10 +1,26 @@
 const path = require('path')
 const [tsFolder, out] = process.argv.slice(2).map(p => path.resolve(p))
 const ts = require(path.join(tsFolder, 'lib/typescript.js'))
-const config = ts.getParsedCommandLineOfConfigFile(path.join(out, 'jsconfig.json'), {}, {
-  ...ts.sys,
-  onUnRecoverableConfigFileDiagnostic: d => { throw new Error(ts.flattenDiagnosticMessageText(d.messageText, ' ')) },
-})
+const libraries = JSON.parse(ts.sys.readFile(path.join(out, 'p1.base.json'))).files
+const sources = ts.sys.readDirectory(out, ['.js'], ['node_modules']).filter(f => !libraries.includes(f))
+// What OpenIDEA registers for a project without a configuration, and a project's own that extends the plugin's.
+const own = process.env.TYPINGS_EXTENDS
+if (own) ts.sys.writeFile(path.join(out, 'jsconfig.json'), JSON.stringify({ extends: './p1.base.json', include: ['*.js'] }))
+const config = own
+  ? ts.getParsedCommandLineOfConfigFile(path.join(out, 'jsconfig.json'), {}, {
+    ...ts.sys,
+    onUnRecoverableConfigFileDiagnostic: d => { throw new Error(ts.flattenDiagnosticMessageText(d.messageText, ' ')) },
+  })
+  : {
+    errors: [],
+    fileNames: [...sources, ...libraries],
+    options: {
+      allowJs: true, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Node10, allowNonTsExtensions: true, jsx: ts.JsxEmit.Preserve,
+      allowSyntheticDefaultImports: true, strictNullChecks: true, strictFunctionTypes: true,
+      moduleDetection: ts.ModuleDetectionKind.Legacy, lib: ['lib.es2020.d.ts'],
+    },
+  }
 const service = ts.createLanguageService({
   ...ts.sys,
   getScriptFileNames: () => config.fileNames,
@@ -33,7 +49,7 @@ const type = name => {
   return ts.displayPartsToString(info?.displayParts).replace(/^(const|function|\(parameter\)) /, '')
 }
 check('instance of a library class', type('storage ='), t => /: .*Storage$/.test(t))
-check('method of a library class', type('text ='), 'text: string')
+check('method of a library class', type('text ='), own ? 'text: string' : 'text: string | null')
 check('callback of a generic class', type('name =>'), 'name: string')
 check('result of a generic method', type('lengths ='), t => /MLArray<number>$/.test(t))
 check('chained flattened calls', type('request ='), t => /Manipulation$/.test(t))

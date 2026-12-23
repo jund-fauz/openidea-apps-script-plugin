@@ -1,15 +1,16 @@
 # Apps Script Environment for OpenIDEA
 
 Google Apps Script support, switched on per project. The counterpart of the JetBrains plugin
-[`app-script-toggle-plugin`](https://github.com/jund-fauz/app-script-toggle-plugin). Needs OpenIDEA with plugin API 1.25.
+[`app-script-toggle-plugin`](https://github.com/jund-fauz/app-script-toggle-plugin). Needs OpenIDEA with plugin API 1.26
+(0.1.63, or a nightly from 2026-12-22 on).
 
 ## Use
 
 1. Install [clasp](https://github.com/google/clasp) 3 or newer, log in, and allow the plugin to run it.
    **Tools > Set Up clasp...** lists what is missing.
-2. **Tools > Enable Apps Script Environment**, or click `GAS` in the status bar. This also creates `jsconfig.json`, so
-   that the JavaScript language server knows Apps Script, the libraries' types and the globals of other files. The menu
-   switches the Apps Script types and each library on their own.
+2. **Tools > Enable Apps Script Environment**, or click `GAS` in the status bar. The JavaScript
+   language server then knows Apps Script, the libraries' types and the globals of other files. The menu switches the
+   Apps Script types and each library on their own.
 
 The libraries in `appsscript.json` are imported by themselves, under the names your scripts call them: the version it
 names, or the latest code (HEAD), which is downloaded again in every session. **Import Libraries from appsscript.json**
@@ -19,8 +20,11 @@ another version, or HEAD, and writes it to `appsscript.json`.
 To use a library's local files while it is on HEAD, or its `.d.ts` files, attach its folder in **Configure Apps Script
 Environment...**. Plugins can only read files of open projects, so open that folder as a project once; a copy is kept.
 
-The Apps Script types come with the plugin; a copy in the project's `node_modules`, or a folder set in Settings >
-Plugins, is used instead if there is one.
+The Apps Script types come with the plugin; a copy in the project's `node_modules` is used instead if there is
+one.
+
+A project with a `jsconfig.json` or `tsconfig.json` of its own only knows what that file says. Enabling the environment
+shows the `extends` line that adds the types to it. Versions before 0.8.0 made a `jsconfig.json`: delete it.
 
 `.gs` files need to be mapped to JavaScript in Settings > File Types.
 
@@ -41,19 +45,17 @@ Each check can be switched off in Settings > Plugins > Apps Script Environment.
 
 ## Permissions
 
+- `project.structure` (high risk) gives the types and libraries to the language server. It needs a trusted project.
 - `process:clasp` (optional, high risk) downloads the libraries `appsscript.json` names, and lists their versions.
-- `project.write` (optional, high risk) writes the two files below.
+- `project.write` (optional, high risk) writes the library version you choose to `appsscript.json`.
 - `editor.write` (optional) runs Optimize Imports; `clipboard` (optional) copies the commands that set up clasp.
 
 The plugin itself makes no network requests.
 
 ## What it writes
 
-With the optional permission `project.write`: `jsconfig.json` when the environment is enabled, and the version you choose
-in `appsscript.json`. clasp only uploads scripts, HTML and `appsscript.json`. A `jsconfig.json` or `tsconfig.json` of
-your own is never changed; the notification shows the line to add. The generated file points to a folder on this
-computer: don't commit it. Turning the environment off leaves the file, as plugins can't delete one, but empties what it
-points to. Generated files, library copies and downloaded versions are in the plugin's own folder.
+In the project, only the version you choose in `appsscript.json`. Generated files, library copies and downloaded versions
+are in the plugin's own folder. An `extends` line points to that folder on this computer: don't commit it.
 
 ## Development
 

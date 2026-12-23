@@ -23,7 +23,7 @@ pub const BASE: &str = "@types/google-apps-script";
 /// Path and text of files.
 pub type Sources = Vec<(String, String)>;
 
-const BASE_INDEX: &str = "node_modules/@types/google-apps-script/index.d.ts";
+pub const BASE_INDEX: &str = "node_modules/@types/google-apps-script/index.d.ts";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -46,7 +46,7 @@ pub struct ProjectConfig {
     pub without_base: bool,
     /// Names of the active libraries.
     pub active: Vec<String>,
-    /// The project's `jsconfig.json` extends the generated one, which has to stay up to date.
+    /// The plugin made a `jsconfig.json` before 0.8.0, and the user wasn't told yet that it can go.
     pub typed: bool,
     /// Names already imported from `appsscript.json`, so that one switched off stays off.
     pub imported: Vec<String>,

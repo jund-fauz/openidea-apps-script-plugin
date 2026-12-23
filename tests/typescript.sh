@@ -16,3 +16,4 @@ TYPINGS_OUT="$out" cargo test --manifest-path "$here/Cargo.toml" --lib -- --igno
 cp "$here/tests/typescript/"*.js "$out/"
 run=$(command -v node || command -v bun)
 "$run" "$here/tests/typescript.cjs" "$1" "$out"
+TYPINGS_EXTENDS=1 "$run" "$here/tests/typescript.cjs" "$1" "$out"

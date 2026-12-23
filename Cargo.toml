@@ -1,6 +1,6 @@
 [package]
 name = "openidea-plugin-apps-script"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2024"
 license = "GPL-3.0-only"
 publish = false
@@ -12,7 +12,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-openidea-plugin = { git = "https://github.com/l0ng-ai/openidea", tag = "v0.1.62" }
+openidea-plugin = { git = "https://github.com/l0ng-ai/openidea", tag = "v0.1.63-nightly.20261222" }
 oxc_allocator = "0.163"
 oxc_ast = "0.163"
 oxc_parser = "0.163"

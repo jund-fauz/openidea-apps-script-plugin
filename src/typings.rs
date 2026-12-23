@@ -1,6 +1,6 @@
-//! What the language server needs to know a project is Apps Script: a base for its
-//! `jsconfig.json`, and the active libraries as typed globals. All of it is written to the
-//! plugin's own folder; the project only gets the `jsconfig.json` that extends it.
+//! What the language server needs to know a project is Apps Script: the active libraries as typed
+//! globals, and a configuration that a project's own `jsconfig.json` or `tsconfig.json` can extend.
+//! All of it is written to the plugin's own folder.
 
 use std::collections::BTreeMap;
 
@@ -19,33 +19,14 @@ pub type Files = BTreeMap<String, String>;
 pub const BUNDLED_NAME: &str = "google-apps-script.2.0.19.d.ts";
 pub const BUNDLED: &str = include_str!("../assets/google-apps-script.d.ts");
 
-/// Where TypeScript finds the types of Apps Script itself.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum BaseTypes {
-    /// `node_modules/@types/google-apps-script` of the project.
-    Project,
-    /// The `index.d.ts` of a copy elsewhere.
-    File(String),
-    /// The copy that comes with the plugin, next to the generated files.
-    Bundled,
-    /// The project uses libraries without them.
-    None,
-    /// The environment is off: what the IDE assumes for a project without a configuration.
-    Off,
-}
+/// TypeScript's own libraries that Apps Script has: no DOM.
+pub const LIB: &str = "ES2020";
 
 pub fn base_name(key: &str) -> String {
     format!("{key}.base.json")
 }
 
-/// The `jsconfig.json` of a project. `exclude` are folders of library sources in it.
-pub fn jsconfig(base_path: &str, exclude: &[String]) -> String {
-    let exclude: Vec<&str> = std::iter::once("node_modules").chain(exclude.iter().map(String::as_str)).collect();
-    let config = json!({ "extends": base_path, "include": ["**/*.js"], "exclude": exclude });
-    serde_json::to_string_pretty(&config).unwrap_or_default() + "\n"
-}
-
-/// Whether a `jsconfig.json` is one the plugin wrote (maybe on another computer), unchanged.
+/// Whether a `jsconfig.json` is one the plugin wrote before 0.8.0 (maybe on another computer), unchanged.
 pub fn is_own_jsconfig(text: &str) -> bool {
     let Ok(serde_json::Value::Object(config)) = serde_json::from_str(text) else { return false };
     let base = config.get("extends").and_then(|e| e.as_str()).and_then(|e| e.rsplit('/').next());
@@ -55,8 +36,8 @@ pub fn is_own_jsconfig(text: &str) -> bool {
         && config.get("include") == Some(&json!(["**/*.js"]))
 }
 
-/// The files a project's `jsconfig.json` extends. `world.file` can be any file.
-pub fn generate(world: World<'_>, key: &str, types: &BaseTypes) -> Files {
+/// The declarations of the active libraries. `world.file` can be any file.
+pub fn generate(world: World<'_>, key: &str) -> Files {
     let mut files = Files::new();
     for library in world.libraries {
         if library.files.iter().any(|f| !f.path.ends_with(".d.ts")) {
@@ -69,42 +50,33 @@ pub fn generate(world: World<'_>, key: &str, types: &BaseTypes) -> Files {
         }
     }
     files.insert(format!("{key}.globals.d.ts"), globals(world));
-    let mut names: Vec<&str> = files.keys().map(String::as_str).collect();
-    match types {
-        BaseTypes::File(path) => names.push(path),
-        BaseTypes::Bundled => names.push(BUNDLED_NAME),
-        BaseTypes::Project | BaseTypes::None | BaseTypes::Off => {}
-    }
-    let packages: &[&str] = if *types == BaseTypes::Project { &["google-apps-script"] } else { &[] };
-    let options = if *types == BaseTypes::Off {
-        json!({
-            "allowJs": true,
-            "checkJs": false,
-            "noEmit": true,
-            "target": "ES2022",
-            "moduleDetection": "force",
-            "module": "ESNext",
-            "moduleResolution": "bundler",
-            "jsx": "preserve"
-        })
+    files
+}
+
+/// The configuration that a project's own one can extend. `files` are the script libraries;
+/// without them, the environment is off.
+pub fn base_config(files: &[String]) -> String {
+    let config = if files.is_empty() {
+        json!({})
     } else {
         json!({
-            "allowJs": true,
-            "checkJs": false,
-            "noEmit": true,
-            "target": "ES2020",
-            "lib": ["ES2020"],
-            "types": packages,
-            // files without `import` or `export` are scripts that share one global scope
-            "moduleDetection": "legacy",
-            "module": "ESNext",
-            "moduleResolution": "bundler",
-            "strict": false
+            "compilerOptions": {
+                "allowJs": true,
+                "checkJs": false,
+                "noEmit": true,
+                "target": LIB,
+                "lib": [LIB],
+                "types": [],
+                // files without `import` or `export` are scripts that share one global scope
+                "moduleDetection": "legacy",
+                "module": "ESNext",
+                "moduleResolution": "bundler",
+                "strict": false
+            },
+            "files": files
         })
     };
-    let base = json!({ "compilerOptions": options, "files": names });
-    files.insert(base_name(key), serde_json::to_string_pretty(&base).unwrap_or_default() + "\n");
-    files
+    serde_json::to_string_pretty(&config).unwrap_or_default() + "\n"
 }
 
 /// The library as one object, so that its names don't become globals themselves.

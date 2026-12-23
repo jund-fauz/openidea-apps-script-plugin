@@ -7,12 +7,12 @@ use openidea_plugin::language_features::{CodeLens, LanguageFeatures};
 use openidea_plugin::providers::{CodeAction, CompletionList, Document, Providers};
 use openidea_plugin::{
     Context, Error, Event, EventKind, FileDialog, Invocation, Location, NotificationAction, NotificationLevel, PickItem, Plugin,
-    Position, Project, Range, StatusItem, StatusMenuEntry, SubscriptionOptions, TextEdit, host, register_plugin, text,
+    Position, Project, Range, ScriptLibraries, StatusItem, StatusMenuEntry, SubscriptionOptions, TextEdit, host, register_plugin, text,
 };
 
 use crate::environment::{self as env, LibraryConfig, ProjectConfig, is_inside, slashes};
 use crate::model::{Edit, File, Library, World};
-use crate::typings::{self, BaseTypes};
+use crate::typings;
 use crate::versions::{self, Dependency, Problem};
 use crate::{checks, completion, hints, imports};
 
@@ -30,6 +30,8 @@ const NODE_URL: &str = "https://nodejs.org/en/download";
 const API_URL: &str = "https://script.google.com/home/usersettings";
 const INSTALL_CLASP: &str = "npm install -g @google/clasp";
 const LOG_IN: &str = "clasp login";
+const OLD_CONFIG: &str =
+    "jsconfig.json was made by an earlier version of this plugin and is no longer needed. Delete it, so that the types come straight from the plugin.";
 
 #[derive(Default)]
 struct State {
@@ -38,6 +40,8 @@ struct State {
     files: BTreeMap<String, Rc<File>>,
     libraries: Vec<Rc<Library>>,
     types: Vec<Rc<File>>,
+    /// The language server has the plugin's types, as no configuration of the project is in the way.
+    typed: bool,
 }
 
 #[derive(Default)]
@@ -58,14 +62,16 @@ pub struct Main {
     watched: BTreeMap<String, BTreeSet<String>>,
 }
 
-/// How a project's scripts are connected to the generated types.
+/// A `jsconfig.json` or `tsconfig.json` in the project, which the IDE uses instead of the plugin's
+/// types.
 #[derive(Debug, PartialEq, Eq)]
-enum Connection {
-    Connected,
-    /// The project has a configuration of its own, with this name.
+enum OwnConfig {
+    /// Made by the plugin before 0.8.0.
+    Old,
+    /// Extends the generated one.
+    Extends,
+    /// Knows nothing of the plugin.
     Other(&'static str),
-    NotAllowed,
-    Missing,
 }
 
 /// A line of the status item's menu.
@@ -192,10 +198,7 @@ impl Main {
             if self.projects.remove(&root).is_some() {
                 clear_problems(&root);
             }
-            if config.typed {
-                self.write_typings(project, &root, &State::default())?;
-            }
-            return Ok(());
+            return disconnect(project, &root);
         }
         let _task = host::begin_task("Reading Apps Script files", false);
         let configs = env::libraries();
@@ -213,17 +216,17 @@ impl Main {
             .map(|f| (f.path.clone(), Rc::new(f)))
             .collect();
         let types = if config.has_base() { env::read_base_types(project) } else { Vec::new() };
-        let is_new = !config.typed;
-        config.typed = true;
-        let mut state = State { config, files, libraries, types };
-        let connection = self.connect(project, &root, &state, is_new).unwrap_or_else(|e| {
-            host::log(openidea_plugin::LogLevel::Warn, &format!("types of {root}: {e}"));
-            Connection::Missing
-        });
-        state.config.typed = connection == Connection::Connected;
-        // a file that was there once and is gone stays away until the environment is enabled again
-        if connection != Connection::Missing && state.config.typed == is_new {
+        let is_old = std::mem::take(&mut config.typed);
+        let mut state = State { config, files, libraries, types, typed: false };
+        match self.connect(project, &root, &state) {
+            Ok(()) => state.typed = gets_types(project, &root),
+            Err(e) => host::log(openidea_plugin::LogLevel::Warn, &format!("types of {root}: {e}")),
+        }
+        if is_old {
             env::save_project(&root, &state.config)?;
+            if own_config(project, &root)? == Some(OwnConfig::Old) {
+                info("Apps Script Environment", OLD_CONFIG);
+            }
         }
         self.projects.insert(root.clone(), state);
         self.check(&root);
@@ -343,89 +346,46 @@ impl Main {
 
     // Types for the language server
 
-    fn write_typings(&self, project: &Project, root: &str, state: &State) -> Result<(), Error> {
+    /// Gives the language server the types of a project whose environment is on.
+    fn connect(&self, project: &Project, root: &str, state: &State) -> Result<(), Error> {
         let folder = slashes(&host::fs::plugin_dir()?);
         let Some(empty) = File::parse("", "") else { return Ok(()) };
-        let types = match &state.config {
-            c if !c.enabled => BaseTypes::Off,
-            c if c.without_base => BaseTypes::None,
-            _ => base_types(project),
-        };
-        if types == BaseTypes::Bundled {
-            env::write_bundled_types(&folder);
+        let mut files = Vec::new();
+        for (name, text) in typings::generate(state.world(&empty), &key_of(root)) {
+            let path = format!("{folder}/{name}");
+            env::write_changed(&path, &text);
+            files.push(path);
         }
-        for (name, text) in typings::generate(state.world(&empty), &key_of(root), &types) {
-            env::write_changed(&format!("{folder}/{name}"), &text);
+        if state.config.has_base() {
+            files.push(if env::has_base_types(project) {
+                format!("{root}/{}", env::BASE_INDEX)
+            } else {
+                env::write_bundled_types(&folder);
+                format!("{folder}/{}", typings::BUNDLED_NAME)
+            });
         }
-        Ok(())
+        env::write_changed(&config_base(root)?, &typings::base_config(&files));
+        project.set_script_libraries(&ScriptLibraries { files, lib: vec![typings::LIB.into()], shared_globals: true })
     }
 
-    /// Writes the types of a project, and its `jsconfig.json` if it is the plugin's own or, with
-    /// `create`, isn't there.
-    fn connect(&self, project: &Project, root: &str, state: &State, create: bool) -> Result<Connection, Error> {
-        self.write_typings(project, root, state)?;
-        let base = config_base(root)?;
-        let inside = |p: &String| Some(p.strip_prefix(&format!("{root}/"))?.to_owned());
-        let configs = env::libraries();
-        let active = configs.iter().filter(|l| state.config.active.contains(&l.name));
-        let exclude: Vec<String> = active.flat_map(|l| l.paths.iter().filter_map(inside)).collect();
-        let wanted = typings::jsconfig(&base, &exclude);
-        for name in ["jsconfig.json", "tsconfig.json"] {
-            let Ok(text) = project.read_file(name) else {
-                if project.exists(name)? {
-                    return Ok(Connection::Other(name));
-                }
-                continue;
-            };
-            if name == "jsconfig.json" && typings::is_own_jsconfig(&text) {
-                if text.replace("\r\n", "\n") == wanted {
-                    return Ok(Connection::Connected);
-                }
-                return write_config(project, &wanted);
-            }
-            return Ok(if text.contains(&base) { Connection::Connected } else { Connection::Other(name) });
-        }
-        if create { write_config(project, &wanted) } else { Ok(Connection::Missing) }
-    }
-
-    /// Connects the project, and says what is left to do. True if it said something.
-    fn connect_and_tell(&mut self, project: &Project, title: &str, body: &str) -> Result<bool, Error> {
+    /// Connects the project again, and says what is left to do. True if it said something.
+    fn connect_and_tell(&self, project: &Project, title: &str, body: &str) -> Result<bool, Error> {
         let root = root_of(project)?;
-        let mut config = env::project_config(&root);
         let Some(state) = self.projects.get(&root) else { return Ok(false) };
-        let done = self.connect(project, &root, state, true)?;
-        let typed = done == Connection::Connected;
-        if typed != config.typed {
-            config.typed = typed;
-            env::save_project(&root, &config)?;
-            if let Some(state) = self.projects.get_mut(&root) {
-                state.config.typed = typed;
-            }
+        if let Err(e) = self.connect(project, &root, state) {
+            warn(title, &format!("{body}\nThe types could not be added: {e}"), &[]);
+            return Ok(true);
         }
-        match done {
-            Connection::Connected | Connection::Missing => return Ok(false),
-            Connection::Other(name) => {
-                let line = format!("\"extends\": \"{}\"", config_base(&root)?);
-                info(title, &format!("{body}\n{name} is the project's own and was not changed. For types, add to it:\n{line}"));
-            }
-            Connection::NotAllowed => {
-                let actions = [NotificationAction::new("Permissions", "show-permissions")];
-                let text = "For types, allow the plugin to write project files, then enable the environment again.";
-                warn(title, &format!("{body}\n{text}"), &actions);
-            }
-        }
+        let hint = match own_config(project, &root)? {
+            None | Some(OwnConfig::Extends) => return Ok(false),
+            Some(OwnConfig::Old) => OLD_CONFIG.to_owned(),
+            Some(OwnConfig::Other(name)) => format!(
+                "{name} is the project's own and was not changed. For types, add to it:\n\"extends\": \"{}\"",
+                config_base(&root)?
+            ),
+        };
+        info(title, &format!("{body}\n{hint}"));
         Ok(true)
-    }
-
-    fn create_jsconfig(&mut self, project: &Project) -> Result<(), Error> {
-        let title = "Apps Script jsconfig.json";
-        if !self.projects.contains_key(&root_of(project)?) {
-            return Err(Error::Invalid("Enable the Apps Script environment first.".into()));
-        }
-        if !self.connect_and_tell(project, title, "")? {
-            info(title, "jsconfig.json is up to date. Restart the JavaScript language server if types are missing.");
-        }
-        Ok(())
     }
 
     // The environment of a project
@@ -962,17 +922,41 @@ fn notify_problem(body: &str, needs_setup: bool, retry: NotificationAction) {
     warn(VERSIONS_TITLE, body, &actions);
 }
 
-/// The configuration a project's `jsconfig.json` extends.
+/// The configuration a project's own one can extend.
 fn config_base(root: &str) -> Result<String, Error> {
     Ok(format!("{}/{}", slashes(&host::fs::plugin_dir()?), typings::base_name(&key_of(root))))
 }
 
-fn write_config(project: &Project, text: &str) -> Result<Connection, Error> {
-    match project.write_file("jsconfig.json", text) {
-        Ok(()) => Ok(Connection::Connected),
-        Err(Error::Denied(_)) => Ok(Connection::NotAllowed),
-        Err(e) => Err(e),
+fn own_config(project: &Project, root: &str) -> Result<Option<OwnConfig>, Error> {
+    for name in ["jsconfig.json", "tsconfig.json"] {
+        if !project.exists(name)? {
+            continue;
+        }
+        let text = project.read_file(name).unwrap_or_default();
+        return Ok(Some(if name == "jsconfig.json" && typings::is_own_jsconfig(&text) {
+            OwnConfig::Old
+        } else if text.contains(&config_base(root)?) {
+            OwnConfig::Extends
+        } else {
+            OwnConfig::Other(name)
+        }));
     }
+    Ok(None)
+}
+
+fn gets_types(project: &Project, root: &str) -> bool {
+    !matches!(own_config(project, root), Ok(Some(OwnConfig::Other(_))))
+}
+
+/// Takes the types away from a project whose environment is off.
+fn disconnect(project: &Project, root: &str) -> Result<(), Error> {
+    let base = config_base(root)?;
+    if host::fs::stat(&base).is_err() {
+        // it was never on
+        return Ok(());
+    }
+    env::write_changed(&base, &typings::base_config(&[]));
+    project.set_script_libraries(&ScriptLibraries::default())
 }
 
 /// Removes the problems from a project's open files.
@@ -981,15 +965,6 @@ fn clear_problems(root: &str) {
         if is_inside(&slashes(&editor.path), root) {
             let _ = host::publish_diagnostics(&editor.path, &[]);
         }
-    }
-}
-
-fn base_types(project: &Project) -> BaseTypes {
-    match host::setting_string("baseTypes").map(|p| slashes(p.trim())).filter(|p| !p.is_empty()) {
-        Some(path) if path.ends_with(".d.ts") => BaseTypes::File(path),
-        Some(folder) => BaseTypes::File(format!("{folder}/index.d.ts")),
-        None if env::has_base_types(project) => BaseTypes::Project,
-        None => BaseTypes::Bundled,
     }
 }
 
@@ -1145,12 +1120,7 @@ impl Plugin for Main {
                         let _ = host::publish_diagnostics(&path, &[]);
                     }
                 }
-                Event::Other { kind, data } if kind == EventKind::SettingsChanged.name() => {
-                    if data.contains("baseTypes") {
-                        self.load_all();
-                    }
-                    recheck = true;
-                }
+                Event::Other { kind, .. } if kind == EventKind::SettingsChanged.name() => recheck = true,
                 _ => {}
             }
         }
@@ -1159,13 +1129,18 @@ impl Plugin for Main {
             self.load_once(project);
         }
         for (root, paths) in changed {
+            if paths.iter().any(|p| p.ends_with("jsconfig.json") || p.ends_with("tsconfig.json"))
+                && let (Some(state), Some(project)) = (self.projects.get_mut(&root), host::project_of(&root))
+            {
+                state.typed = gets_types(&project, &root);
+            }
             if self.update(&root, &paths) {
                 self.check(&root);
                 if let Some(state) = self.projects.get(&root)
                     && let Some(project) = host::project_of(&root)
                 {
-                    if saved && state.config.typed {
-                        let _ = self.write_typings(&project, &root, state);
+                    if saved {
+                        let _ = self.connect(&project, &root, state);
                     }
                     let _ = project.refresh_line_markers(None);
                 }
@@ -1202,7 +1177,6 @@ impl Main {
                 request_versions();
                 Ok(())
             }
-            ("create-jsconfig", _) => self.create_jsconfig(&needed()?),
             ("optimize-imports", _) => self.optimize_imports(ctx),
             ("open-folder", Some(path)) => host::open_project(path, true),
             ("show-permissions", _) => host::open_permissions(),
@@ -1229,7 +1203,7 @@ impl Providers for Main {
             project: &state.files,
             libraries: &state.libraries,
             types: &state.types,
-            typed: state.config.typed,
+            typed: state.typed,
         };
         completion::complete(&context, &doc.text, caret)
     }

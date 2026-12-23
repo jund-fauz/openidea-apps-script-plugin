@@ -1,27 +1,28 @@
 id = "jund-fauz.apps-script"
 name = "Apps Script Environment"
-version = "0.7.0"
+version = "0.8.0"
 description = "Google Apps Script support per project: libraries with completion, automatic imports and checks, spreadsheet hints, and JSDoc string enums."
 authors = ["jund-fauz"]
 license = "GPL-3.0-only"
 categories = ["tools"]
 icon = "icon.svg"
-change-notes = "0.7.0: the plugin has an icon. 0.6.0: libraries are imported from appsscript.json and downloaded with clasp, also their latest code (HEAD), so no folder has to be chosen or opened. 0.5.0: the optional permission for one fixed folder is gone; open a library as a project once so that it can be read. 0.4.0: the plugin id is now jund-fauz.apps-script, so remove the old internal-tools.apps-script after installing this one. 0.3.0: library versions follow appsscript.json, downloaded with clasp; enabling the environment connects the types by itself; libraries in an allowed folder need no open project; the Apps Script types can be switched on their own; completion, checks, Optimize Imports and hints follow the JetBrains plugin more closely, and library sources are checked too. 0.2.0: the Apps Script types come with the plugin, so nothing has to be installed in a project; projects are read right after the start. 0.1.0: first version, ported from the JetBrains plugin Apps Script Environment."
-engines.openidea = "^1.25"
+change-notes = "0.8.0: types and libraries reach the editor directly, without a jsconfig.json in the project; delete the one an earlier version made. This needs OpenIDEA 0.1.63 and a new permission. The setting for a folder of Apps Script types is gone. 0.7.0: the plugin has an icon. 0.6.0: libraries are imported from appsscript.json and downloaded with clasp, also their latest code (HEAD), so no folder has to be chosen or opened. 0.5.0: the optional permission for one fixed folder is gone; open a library as a project once so that it can be read. 0.4.0: the plugin id is now jund-fauz.apps-script, so remove the old internal-tools.apps-script after installing this one. 0.3.0: library versions follow appsscript.json, downloaded with clasp; enabling the environment connects the types by itself; libraries in an allowed folder need no open project; the Apps Script types can be switched on their own; completion, checks, Optimize Imports and hints follow the JetBrains plugin more closely, and library sources are checked too. 0.2.0: the Apps Script types come with the plugin, so nothing has to be installed in a project; projects are read right after the start. 0.1.0: first version, ported from the JetBrains plugin Apps Script Environment."
+engines.openidea = "^1.26"
 wasm = "dist/plugin.wasm"
 activation = ["on-startup-finished"]
 
 [capabilities]
-required = ["project.read", "editor.read", "storage", "events"]
+required = ["project.read", "project.structure", "editor.read", "storage", "events"]
 optional = ["editor.write", "project.write", "process:clasp", "clipboard"]
 
 [capabilities.reasons]
 "project.read" = "Reads the scripts of the project and of library folders you attach."
+"project.structure" = "Adds the Apps Script types and your libraries to completion and hover, without a file in the project."
 "editor.read" = "Checks unsaved scripts while you type."
 "storage" = "Remembers the libraries, and which projects use them."
 "events" = "Notices opened and changed scripts."
 "editor.write" = "Runs Optimize Apps Script Imports."
-"project.write" = "Creates jsconfig.json when the environment is enabled, and changes a library's version in appsscript.json when you choose one."
+"project.write" = "Changes a library's version in appsscript.json when you choose one."
 "process:clasp" = "Downloads the libraries appsscript.json names, and lists their versions."
 "clipboard" = "Copies the commands that install clasp and log in."
 
@@ -63,11 +64,6 @@ category = "Apps Script"
 [[contributes.commands]]
 id = "configure"
 title = "Configure Apps Script Environment..."
-category = "Apps Script"
-
-[[contributes.commands]]
-id = "create-jsconfig"
-title = "Create jsconfig.json for Apps Script..."
 category = "Apps Script"
 
 [[contributes.commands]]
@@ -142,11 +138,6 @@ command = "set-up-clasp"
 [[contributes.menus]]
 menu = "tools"
 command = "configure"
-
-[[contributes.menus]]
-menu = "tools"
-command = "create-jsconfig"
-when = "plugin.jund-fauz.apps-script.enabled"
 
 [[contributes.menus]]
 menu = "tools"
