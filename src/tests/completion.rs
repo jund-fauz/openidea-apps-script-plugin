@@ -227,3 +227,31 @@ fn values_of_options_are_offered_with_their_import() {
     let f = Fixture::master(LIBRARY);
     assert!(offers(&f, "const obj = { handler: resp| }", "response"));
 }
+
+/// `tests/typescript.cjs` checks that the language server offers these.
+#[test]
+fn what_the_language_server_offers_is_not_offered_again() {
+    let f = Fixture::master(LIBRARY);
+    let typed = |text: &str| run(&f, text, true).1.items.into_iter().map(|i| i.label).collect::<Vec<_>>();
+    for text in [
+        "/** @param {On|Off} v */\nfunction f(v) {}\nf('|')",
+        "/** @param {{mode?: On|Off}} v */\nfunction f(v) {}\nf({ | })",
+        "/** @param {{mode?: On|Off}} v */\nfunction f(v) {}\nf({ mode: '|' })",
+        "/** @param {(On|Off)[]} v */\nfunction f(...v) {}\nf('|')",
+        "/** @type {On|Off} */\nlet v = '|'",
+        "class Own {\n  /** @type {On|Off} */\n  mode = '|'\n}",
+    ] {
+        assert!(!labels(&f, text).is_empty() || text.contains("..."), "{text}");
+        assert_eq!(typed(text), Vec::<String>::new(), "{text}");
+    }
+    // these it doesn't know
+    for text in [
+        "/** @param {On|Off} v */\nfunction f(...v) {}\nf('|')",
+        "/** @param {On|Off} v */\nfunction f(...v) { v.flat() }\nf(['|'])",
+    ] {
+        assert_eq!(typed(text), ["On", "Off"], "{text}");
+    }
+    assert_eq!(typed("/** @param {{mode?: On, size?: On}} v */\nfunction f(...v) {}\nf({ | })"), ["mode", "size"]);
+    // and an existing key it would not replace
+    assert_eq!(typed("/** @param {{mode?: On}} v */\nfunction f(v) {}\nf({ m|: 1 })"), ["mode"]);
+}

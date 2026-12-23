@@ -188,7 +188,8 @@ fn key_position(file: &File, node: Id, caret: u32) -> Option<Id> {
 fn enum_values(world: World<'_>, node: Id, typed: bool) -> Vec<CompletionItem> {
     let value = Def { file: world.file, id: node };
     let Some((ty, flattened)) = world.expected(value) else { return Vec::new() };
-    if typed && !flattened && !from_here(world, value) {
+    // the editor lists what the language server and a plugin both offer twice
+    if typed && !flattened && !is_own_rest(world, value) {
         return Vec::new();
     }
     let n = world.file.tree.node(node);
@@ -209,12 +210,25 @@ fn enum_values(world: World<'_>, node: Id, typed: bool) -> Vec<CompletionItem> {
     out
 }
 
-/// True if the function the value is passed to is declared in the project rather than a library.
-fn from_here(world: World<'_>, value: Def<'_>) -> bool {
+/// True if the value is for `...items` of the project's own function with `@param {T} items`. TypeScript reads T as the
+/// type of the whole array, which is only corrected in the copies of libraries.
+fn is_own_rest(world: World<'_>, value: Def<'_>) -> bool {
     let t = value.tree();
-    let call = t.ancestors(value.id).find(|a| matches!(t.kind(*a), Kind::Call { .. }));
-    let function = call.and_then(|c| world.called(value.at(c), 0));
-    function.is_none_or(|f| !world.libraries.iter().any(|l| l.holds(&f.file.path)))
+    let mut argument = value.id;
+    let call = t.ancestors(value.id).find(|a| match t.kind(*a) {
+        Kind::Call { .. } => true,
+        _ => {
+            argument = *a;
+            false
+        }
+    });
+    let Some(call) = call.map(|c| value.at(c)) else { return false };
+    let Kind::Call { args, .. } = call.kind() else { return false };
+    let Some(parameter) = args.iter().position(|a| *a == argument).and_then(|i| world.parameter(call, i)) else {
+        return false;
+    };
+    let is_library = |f: Def<'_>| world.libraries.iter().any(|l| l.holds(&f.file.path));
+    parameter.rest && !matches!(parameter.ty, Ty::Array(_)) && world.called(call, 0).is_some_and(|f| !is_library(f))
 }
 
 /// The keys an object may still have. Replaces the key the caret is in.
@@ -234,7 +248,7 @@ fn keys(world: World<'_>, object: Id, start: u32, caret: u32, typed: bool, exact
             others.extend(t.key_name(*key));
         }
     }
-    if typed && !flattened && existing.is_none() && !from_here(world, literal) {
+    if typed && !flattened && existing.is_none() && !is_own_rest(world, literal) {
         return Vec::new();
     }
     let mut out: Vec<CompletionItem> = Vec::new();

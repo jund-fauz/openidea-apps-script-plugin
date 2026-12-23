@@ -59,3 +59,7 @@ drive({  })
 drive({ mode: '' })
 new Plain().turn('')
 new Plain().side = ''
+many({  })
+speeds('')
+lists({  })
+drive({ m: 1 })
