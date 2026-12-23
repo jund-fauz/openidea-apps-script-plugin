@@ -29,7 +29,55 @@ optional = ["editor.write", "project.write", "process:clasp", "process:node", "c
 
 [contributes.settings]
 title = "Apps Script Environment"
+
+[[contributes.settings.pages]]
+id = "checks"
+title = "Checks and Hints"
 schema = "settings.schema.json"
+
+[[contributes.settings.pages.actions]]
+title = "Configure Libraries..."
+command = "configure"
+
+[[contributes.settings.pages.actions]]
+title = "Set Up clasp..."
+command = "set-up-clasp"
+
+# One page draws them all: the plugin's code tells it what to show (`src/plugin/dialogs.rs`).
+[[contributes.dialogs]]
+id = "settings"
+title = "Apps Script"
+web = "web/dialog.html"
+width = 900
+height = 600
+
+[[contributes.dialogs]]
+id = "add-library"
+title = "Import Apps Script Library"
+web = "web/dialog.html"
+width = 600
+height = 640
+
+[[contributes.dialogs]]
+id = "edit-library"
+title = "Edit Apps Script Library"
+web = "web/dialog.html"
+width = 600
+height = 640
+
+[[contributes.dialogs]]
+id = "import-libraries"
+title = "Import Existing Libraries"
+web = "web/dialog.html"
+width = 500
+height = 360
+
+[[contributes.dialogs]]
+id = "clasp"
+title = "Set Up clasp"
+web = "web/dialog.html"
+width = 580
+height = 460
 
 # An item's icon can't change, so there is one for each state.
 [[contributes.statusBar]]

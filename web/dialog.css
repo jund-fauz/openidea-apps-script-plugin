@@ -1,0 +1,303 @@
+/* The dialogs of the JetBrains plugin, in the colours of the IDE's theme. */
+* {
+  box-sizing: border-box;
+  scrollbar-color: color-mix(in srgb, var(--openidea-fg-muted) 50%, transparent) transparent;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  color: var(--openidea-fg);
+  font: var(--openidea-font-size, 13px) var(--openidea-font-ui, sans-serif);
+}
+
+#dialog {
+  height: 100%;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fill {
+  flex: 1;
+  min-height: 0;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.space {
+  flex: 1;
+}
+
+.grey {
+  color: var(--openidea-fg-muted);
+}
+
+.good {
+  color: var(--openidea-success, #369650);
+}
+
+.error {
+  color: var(--openidea-danger, #db3b4b);
+}
+
+.text {
+  overflow-wrap: anywhere;
+}
+
+/* Kept free, so that a message moves nothing */
+.problem {
+  min-height: 1.4em;
+}
+
+button {
+  min-height: var(--openidea-h-button, 26px);
+  padding: 3px 14px;
+  border: 1px solid var(--openidea-border-button, var(--openidea-border));
+  border-radius: var(--openidea-radius-control, 4px);
+  background: var(--openidea-bg-button, transparent);
+  color: inherit;
+  font: inherit;
+}
+
+button:hover:enabled {
+  background: var(--openidea-bg-hover);
+}
+
+button.primary {
+  border-color: transparent;
+  background: var(--openidea-bg-button-primary, var(--openidea-accent));
+  color: var(--openidea-fg-button-primary, var(--openidea-fg-on-accent, #fff));
+}
+
+button.primary:hover:enabled {
+  background: var(--openidea-bg-button-primary-hover, var(--openidea-accent));
+}
+
+button.link {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--openidea-link, var(--openidea-accent));
+}
+
+button.link:hover:enabled {
+  background: none;
+  text-decoration: underline;
+}
+
+button:disabled,
+input:disabled,
+select:disabled,
+label.off {
+  opacity: 0.5;
+}
+
+input[type="text"],
+select {
+  min-width: 0;
+  height: var(--openidea-h-field, 26px);
+  padding: 0 7px;
+  border: 1px solid var(--openidea-border);
+  border-radius: var(--openidea-radius-control, 4px);
+  background: var(--openidea-bg-field, var(--openidea-bg-input));
+  color: inherit;
+  font: inherit;
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  margin: 0;
+  accent-color: var(--openidea-bg-button-primary, var(--openidea-accent));
+}
+
+label.choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--openidea-focus-ring);
+  outline-offset: -1px;
+}
+
+hr {
+  width: 100%;
+  margin: 2px 0;
+  border: 0;
+  border-top: 1px solid var(--openidea-border);
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.library {
+  grid-template-columns: auto minmax(0, 7fr) auto minmax(0, 3fr);
+}
+
+.library > .wide {
+  grid-column: 2 / -1;
+}
+
+.steps .command {
+  grid-column: 2;
+}
+
+.wide > input {
+  flex: 1;
+}
+
+.command input {
+  width: 28em;
+  font-family: var(--openidea-font-mono, monospace);
+}
+
+/* ---- Tables and lists ---- */
+
+.table {
+  border: 1px solid var(--openidea-border);
+  background: var(--openidea-bg-input);
+  overflow: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--openidea-border);
+  background: var(--openidea-bg-elevated, var(--openidea-bg));
+  font-weight: normal;
+  text-align: left;
+}
+
+td {
+  height: var(--openidea-list-row-height, 26px);
+  padding: 0 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: none;
+}
+
+td.box {
+  text-align: center;
+}
+
+tbody tr:hover {
+  background: var(--openidea-bg-hover);
+}
+
+tbody tr[aria-selected="true"] {
+  background: var(--openidea-bg-selected);
+}
+
+td svg {
+  margin-right: 6px;
+  vertical-align: -3px;
+}
+
+.empty {
+  padding: 8px;
+  color: var(--openidea-fg-muted);
+}
+
+.side {
+  display: flex;
+  gap: 8px;
+}
+
+.side > .buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 130px;
+}
+
+/* A list below its toolbar */
+.framed {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 90px;
+}
+
+.framed > .table {
+  flex: 1;
+  min-height: 0;
+}
+
+.toolbar {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--openidea-border);
+  border-bottom: 0;
+}
+
+.toolbar button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--openidea-radius-toolbar-button, 4px);
+  background: none;
+}
+
+.toolbar button:hover:enabled {
+  background: var(--openidea-bg-toolbar-hover, var(--openidea-bg-hover));
+}
+
+.menu {
+  position: absolute;
+  top: 28px;
+  left: 2px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border: 1px solid var(--openidea-border);
+  border-radius: var(--openidea-radius-control, 4px);
+  background: var(--openidea-bg-elevated, var(--openidea-bg));
+  box-shadow: 0 4px 14px rgb(0 0 0 / 25%);
+}
+
+.menu button {
+  border: 0;
+  background: none;
+  text-align: left;
+}
+
+.menu button:focus {
+  outline: none;
+  background: var(--openidea-bg-selected);
+}
