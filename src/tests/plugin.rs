@@ -49,9 +49,9 @@ fn event(main: &mut Main, host: &MockHost, event: Event) {
 fn attach(main: &mut Main, host: &MockHost, name: &str, folder: &str) {
     let mut page = Settings::open(main, host);
     page.edit(main, host, name);
-    host.answer_next_prompt(Some(&[folder]));
     let mut library = shown(main, host, "edit-library");
-    library["row"]["entries"] = sent(main, host, "edit-library", "attach-folder", library.clone())["entries"].clone();
+    host.answer_next_prompt(Some(&[folder]));
+    attach_to(main, host, "edit-library", &mut library, "attach-folder", &[]);
     page.done(main, host, "edit-library", library);
     page.ok(main, host);
 }
@@ -70,6 +70,23 @@ fn sent(main: &mut Main, host: &MockHost, view: &str, op: &str, mut values: Valu
 fn shown(main: &mut Main, host: &MockHost, view: &str) -> Value {
     assert_eq!(host.revealed_views().last().map(String::as_str), Some(view));
     sent(main, host, view, "get", json!({}))["dialog"].clone()
+}
+
+/// Attaches paths to the library of a page, and one the IDE's own chooser was told to give.
+fn attach_to(main: &mut Main, host: &MockHost, view: &str, library: &mut Value, op: &str, paths: &[&str]) {
+    sent(main, host, view, op, library.clone());
+    let chooser = if op == "attach-folder" { "attach-folders" } else { "attach-files" };
+    let content = shown(main, host, chooser);
+    let mut names: Vec<String> = paths.iter().map(|p| (*p).to_owned()).collect();
+    if names.is_empty() {
+        names.push(sent(main, host, chooser, "browse", json!({}))["entry"]["path"].as_str().unwrap().to_owned());
+    }
+    let answer = json!({ "parent": content["parent"], "row": { "entries": content["entries"] }, "names": names });
+    assert_eq!(sent(main, host, chooser, "attached", answer)["op"], "close");
+    let (_, text) = host.view_messages().into_iter().rev().find(|(to, _)| to == view).unwrap();
+    let message: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(message["op"], "entries");
+    library["row"]["entries"] = message["entries"].clone();
 }
 
 /// The settings page, which keeps the changes until OK.
@@ -828,21 +845,18 @@ fn a_library_is_added_with_its_files_and_urls() {
     assert_eq!(problem(&mut main, &library), "Attach at least one file or directory.");
 
     // folders come first, and nothing is attached twice
-    for (op, path) in [
-        ("attach-file", "/work/other/b.js"),
-        ("attach-file", "/work/other/A.d.ts"),
-        ("attach-folder", "/work/other/src"),
-        ("attach-file", "/work/other/b.js"),
-    ] {
-        host.answer_next_prompt(Some(&[path]));
-        library["row"]["entries"] = sent(&mut main, &host, "add-library", op, library.clone())["entries"].clone();
-    }
+    let files = ["/work/other/b.js", "/work/other/A.d.ts"];
+    attach_to(&mut main, &host, "add-library", &mut library, "attach-file", &files);
+    host.answer_next_prompt(Some(&["/work/other/src"]));
+    attach_to(&mut main, &host, "add-library", &mut library, "attach-folder", &[]);
+    host.answer_next_prompt(Some(&["/work/other/b.js"]));
+    attach_to(&mut main, &host, "add-library", &mut library, "attach-file", &[]);
     let names: Vec<_> = library["row"]["entries"].as_array().unwrap().iter().map(|e| e["name"].clone()).collect();
     assert_eq!(names, ["src", "A.d.ts", "b.js"]);
     // another kind of file is refused
     for path in ["/work/other/notes.txt", "/work/other/types.ts"] {
         host.answer_next_prompt(Some(&[path]));
-        assert_eq!(sent(&mut main, &host, "add-library", "attach-file", library.clone()), Value::Null);
+        assert_eq!(sent(&mut main, &host, "attach-files", "browse", json!({})), Value::Null);
         assert_eq!(host.message_calls().last().unwrap().body, "Choose a .js, .gs or .d.ts file.");
     }
     assert_eq!(sent(&mut main, &host, "add-library", "check", library.clone()), json!({ "op": "problem", "text": null }));
@@ -873,6 +887,26 @@ fn a_library_is_added_with_its_files_and_urls() {
     assert_eq!(added.doc_urls, ["http://b.test"]);
     // as in the JetBrains plugin, it is switched on with the environment or in the menu
     assert_eq!(active(&host), MASTER_ONLY);
+}
+
+#[test]
+fn the_open_projects_offer_their_sources() {
+    let host = host();
+    for file in ["types/index.d.ts", "notes.txt", "other.ts", ".hidden/a.js"] {
+        host.add_file(&format!("{LIB}/{file}"), "");
+    }
+    host.add_file(&format!("{ROOT}/Kode.js"), "");
+    let mut main = enabled(&host);
+    sent(&mut main, &host, "settings", "add", json!({ "names": [] }));
+    let library = shown(&mut main, &host, "add-library");
+    sent(&mut main, &host, "add-library", "attach-file", library);
+    let content = shown(&mut main, &host, "attach-files");
+    assert_eq!((&content["folder"], &content["parent"]), (&json!(false), &json!("add-library")));
+    // the window's project comes first; dependencies and other kinds of files are left out
+    assert_eq!(content["projects"], json!([
+        { "path": ROOT, "name": "script", "files": ["Kode.js"] },
+        { "path": LIB, "name": "master", "files": ["src/Code.js", "types/index.d.ts"] },
+    ]));
 }
 
 #[test]
@@ -1059,7 +1093,9 @@ fn what_is_not_allowed_is_said_in_the_clasp_dialog() {
 #[test]
 fn every_dialog_is_declared() {
     let manifest = include_str!("../../plugin.toml").replace("\r\n", "\n");
-    for view in ["settings", "add-library", "edit-library", "import-libraries", "clasp"] {
+    for view in [
+        "settings", "add-library", "edit-library", "import-libraries", "attach-files", "attach-folders", "clasp",
+    ] {
         assert!(manifest.contains(&format!("[[contributes.dialogs]]\nid = \"{view}\"\n")), "{view}");
     }
 }

@@ -66,6 +66,20 @@ width = 600
 height = 640
 
 [[contributes.dialogs]]
+id = "attach-files"
+title = "Attach Library Files"
+web = "web/dialog.html"
+width = 560
+height = 560
+
+[[contributes.dialogs]]
+id = "attach-folders"
+title = "Attach Library Directories"
+web = "web/dialog.html"
+width = 560
+height = 560
+
+[[contributes.dialogs]]
 id = "import-libraries"
 title = "Import Existing Libraries"
 web = "web/dialog.html"

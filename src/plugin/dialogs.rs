@@ -19,6 +19,8 @@ const CLASP: &str = "clasp";
 const ADD: &str = "add-library";
 const EDIT: &str = "edit-library";
 const IMPORT: &str = "import-libraries";
+const FILES: &str = "attach-files";
+const FOLDERS: &str = "attach-folders";
 /// Starts the timer that checks clasp, which would take too long while the page waits.
 pub const CHECK_CLASP: &str = "clasp:";
 const START_DELAY_MS: u32 = 250;
@@ -81,6 +83,7 @@ struct Message {
     removed: Vec<String>,
     urls: Vec<String>,
     text: String,
+    parent: String,
     auto: bool,
     types: Option<Mode>,
 }
@@ -95,6 +98,17 @@ fn count(entries: &[Entry]) -> String {
     let part = |n: usize, what: &str| (n > 0).then(|| format!("{n} {what}{}", if n == 1 { "" } else { "s" }));
     let parts: Vec<_> = [part(dirs, "dir"), part(entries.len() - dirs, "file")].into_iter().flatten().collect();
     if parts.is_empty() { "Empty".into() } else { parts.join(", ") }
+}
+
+/// The entries with more of them, each once: folders first, by name.
+fn with_entries(mut entries: Vec<Entry>, paths: &[String]) -> Vec<Entry> {
+    for path in paths {
+        if entries.iter().all(|e| e.path != *path) {
+            entries.push(Entry::new(path));
+        }
+    }
+    entries.sort_by_key(|e| (!e.dir, e.name.to_lowercase()));
+    entries
 }
 
 fn post(view: &str, message: &Value) {
@@ -283,8 +297,26 @@ impl Main {
         Ok(new.map(|d| row(d.name)).collect())
     }
 
-    /// Lets the user choose a file or folder, and adds it to the entries: folders first, by name.
-    fn attach(&self, project: Option<&Project>, folder: bool, mut entries: Vec<Entry>) -> Result<Option<Vec<Entry>>, Error> {
+    /// The sources of the open projects, by their paths in the project. The window's own comes first.
+    fn sources(&self, project: Option<&Project>) -> Result<Vec<Value>, Error> {
+        let _task = host::begin_task("Reading the open projects", false);
+        let own = project.and_then(|p| root_of(p).ok());
+        let mut out = Vec::new();
+        for project in host::projects()? {
+            let Ok(root) = root_of(&project) else { continue };
+            let found = env::scripts(&project, &root, "", true);
+            let files = found.iter().map(|p| slashes(p));
+            let files: Vec<_> = files.filter_map(|p| Some(p.strip_prefix(&root)?.trim_start_matches('/').to_owned())).collect();
+            if !files.is_empty() {
+                out.push((Some(&root) != own.as_ref(), json!({ "path": root, "name": Entry::new(&root).name, "files": files })));
+            }
+        }
+        out.sort_by_key(|(is_other, _)| *is_other);
+        Ok(out.into_iter().map(|(_, sources)| sources).collect())
+    }
+
+    /// Lets the user choose a file or folder anywhere. The IDE's chooser gives one at a time.
+    fn browse(&self, project: Option<&Project>, folder: bool) -> Result<Option<Entry>, Error> {
         let path = if folder {
             let root = project.and_then(|p| p.root().ok());
             host::pick_directory("Attach Library Directories", root.as_deref())?
@@ -298,11 +330,7 @@ impl Main {
             host::message(NotificationLevel::Warning, "Attach Library Files", NOT_A_SCRIPT)?;
             return Ok(None);
         }
-        if entries.iter().all(|e| e.path != path) {
-            entries.push(Entry::new(&path));
-        }
-        entries.sort_by_key(|e| (!e.dir, e.name.to_lowercase()));
-        Ok(Some(entries))
+        Ok(Some(Entry::new(&path)))
     }
 
     /// Runs what a page asks for.
@@ -374,9 +402,23 @@ impl Main {
             "checks" => host::open_settings(Some("checks"))?,
             // A library
             "attach-file" | "attach-folder" => {
-                if let Some(entries) = self.attach(project, message.op == "attach-folder", message.row.entries)? {
-                    post(view, &json!({ "op": "entries", "entries": entries }));
+                let folder = message.op == "attach-folder";
+                let content = json!({
+                    "kind": "attach", "folder": folder, "parent": view, "entries": message.row.entries,
+                    "projects": self.sources(project)?,
+                });
+                self.open_with(&root, if folder { FOLDERS } else { FILES }, content)?;
+            }
+            // Choosing files or folders
+            "browse" => {
+                if let Some(entry) = self.browse(project, view == FOLDERS)? {
+                    post(view, &json!({ "op": "chosen", "entry": entry }));
                 }
+            }
+            "attached" => {
+                let parent = if message.parent == ADD { ADD } else { EDIT };
+                post(parent, &json!({ "op": "entries", "entries": with_entries(message.row.entries, &message.names) }));
+                close();
             }
             "add-url" => {
                 if let Some(url) = ask_url("Enter documentation URL:", "")? {
