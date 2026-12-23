@@ -63,7 +63,7 @@ are in the plugin's own folder. An `extends` line points to that folder on this 
 ```bash
 cargo test
 tests/typescript.sh <typescript package> [<@types/google-apps-script>]   # generated types, in real TypeScript
-python assets/bundle-types.py <@types/google-apps-script> [<version on JSR>]   # update the types; then change BUNDLED_NAME
+python assets/bundle-types.py <@types/google-apps-script> [<version on JSR>]   # update the types; then change BUNDLED_NAME and BUNDLED_LABEL
 cargo test --release speed -- --ignored --nocapture
 openidea-plugin build && openidea-plugin pack
 ```

@@ -175,8 +175,8 @@ impl Main {
     }
 
     /// What is active, for display.
-    fn active_labels(&self, root: &str, config: &ProjectConfig) -> Vec<String> {
-        let base = config.has_base().then(|| env::BASE.to_owned());
+    fn active_labels(&self, project: &Project, root: &str, config: &ProjectConfig) -> Vec<String> {
+        let base = config.has_base().then(|| env::base_label(project).to_owned());
         base.into_iter().chain(config.active.iter().map(|n| self.label(root, n))).collect()
     }
 
@@ -400,7 +400,7 @@ impl Main {
     fn set_enabled(&mut self, project: &Project, on: bool) -> Result<(), Error> {
         let root = root_of(project)?;
         let mut config = env::project_config(&root);
-        let before = self.active_labels(&root, &config);
+        let before = self.active_labels(project, &root, &config);
         let libraries = env::libraries();
         let auto = libraries.iter().filter(|l| on && l.auto_enable).map(|l| l.name.clone()).collect();
         config.switch(on, auto);
@@ -413,7 +413,7 @@ impl Main {
         }
         request_versions();
         let title = "Apps Script Environment Enabled";
-        let body = format!("Active libraries: {}.", self.active_labels(&root, &config).join(", "));
+        let body = format!("Active libraries: {}.", self.active_labels(project, &root, &config).join(", "));
         if self.connect_and_tell(project, title, &body)? {
             return Ok(());
         }
@@ -444,7 +444,7 @@ impl Main {
         let Ok(root) = root_of(project) else { return };
         let config = env::project_config(&root);
         let _ = host::set_context("enabled", config.enabled);
-        let active = self.active_labels(&root, &config);
+        let active = self.active_labels(project, &root, &config);
         let (text, tooltip) = if active.is_empty() {
             ("GAS: OFF".into(), "Apps Script Environment: Disabled (click to manage)".into())
         } else {
@@ -452,7 +452,7 @@ impl Main {
             (text, format!("Apps Script Environment: Enabled\nActive: {}", active.join(", ")))
         };
         let item = StatusItem { text, tooltip: Some(tooltip), command: Some("manage".into()) };
-        let entries = self.entries(&root, &config).into_iter().map(|e| match e {
+        let entries = self.entries(project, &root, &config).into_iter().map(|e| match e {
             Entry::Header(text) => StatusMenuEntry::Header(text.into()),
             Entry::Separator => StatusMenuEntry::Separator,
             Entry::Command { label, id, arg: None } => StatusMenuEntry::action(label, id),
@@ -461,7 +461,7 @@ impl Main {
         let _ = host::set_window_status_item_menu(STATUS, &item, &entries.collect::<Vec<_>>());
     }
 
-    fn entries(&self, root: &str, config: &ProjectConfig) -> Vec<Entry> {
+    fn entries(&self, project: &Project, root: &str, config: &ProjectConfig) -> Vec<Entry> {
         let mark = |on: bool| if on { "✓ " } else { "    " };
         let mut out = vec![
             if config.enabled {
@@ -470,7 +470,7 @@ impl Main {
                 entry("Enable Apps Script Environment", "enable")
             },
             Entry::Header("Libraries"),
-            entry(format!("{}{} [base]", mark(config.has_base()), env::BASE), "toggle-base"),
+            entry(format!("{}{}", mark(config.has_base()), env::base_label(project)), "toggle-base"),
         ];
         let libraries = env::libraries();
         for library in libraries.iter().take(MAX_MENU_LIBRARIES) {
@@ -497,7 +497,7 @@ impl Main {
         let root = root_of(project)?;
         let mut commands = Vec::new();
         let mut items = Vec::new();
-        for entry in self.entries(&root, &env::project_config(&root)) {
+        for entry in self.entries(project, &root, &env::project_config(&root)) {
             if let Entry::Command { label, id, arg } = entry {
                 items.push(item(&commands.len().to_string(), label.trim_start()));
                 commands.push((id, arg));

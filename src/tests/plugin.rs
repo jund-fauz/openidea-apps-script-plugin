@@ -84,10 +84,10 @@ fn said(host: &MockHost, title: &str, body: &str) -> bool {
 fn the_environment_is_toggled_per_project() {
     let host = host();
     let mut main = enabled(&host);
-    assert!(said(&host, "Apps Script Environment Enabled", "Active libraries: @types/google-apps-script, MASTER"));
+    assert!(said(&host, "Apps Script Environment Enabled", "Active libraries: @types/google-apps-script (from node_modules), MASTER"));
     let status = |h: &MockHost| h.status_items()["environment"].clone();
     assert_eq!(status(&host).text, "GAS: ON (2)");
-    assert!(status(&host).tooltip.unwrap().contains("Active: @types/google-apps-script, MASTER"));
+    assert!(status(&host).tooltip.unwrap().contains("Active: @types/google-apps-script (from node_modules), MASTER"));
     assert_eq!(host.context_keys()["enabled"], ContextValue::Flag(true));
     let menu = host.status_menu("environment");
     assert!(menu.iter().any(|e| matches!(e, StatusMenuEntry::Action { label, argument: Some(a), .. }
@@ -97,7 +97,7 @@ fn the_environment_is_toggled_per_project() {
     assert_eq!(status(&host).text, "GAS: ON");
     run(&mut main, &host, "toggle-library", Some("MASTER"));
     run(&mut main, &host, "disable", None);
-    assert!(said(&host, "Apps Script Environment Disabled", "Disabled libraries: @types/google-apps-script, MASTER"));
+    assert!(said(&host, "Apps Script Environment Disabled", "Disabled libraries: @types/google-apps-script (from node_modules), MASTER"));
     assert_eq!(status(&host).text, "GAS: OFF");
     assert_eq!(host.context_keys()["enabled"], ContextValue::Flag(false));
 }
@@ -226,7 +226,7 @@ fn libraries_are_renamed_and_removed_everywhere() {
         host.answer_next_prompt(Some(&[answer]));
     }
     run(&mut main, &host, "configure", None);
-    assert!(host.status_items()["environment"].tooltip.as_ref().unwrap().contains("Active: @types/google-apps-script, MAIN"));
+    assert!(host.status_items()["environment"].tooltip.as_ref().unwrap().contains("Active: @types/google-apps-script (from node_modules), MAIN"));
     for answer in ["MAIN", "remove", "true"] {
         host.answer_next_prompt(Some(&[answer]));
     }
@@ -311,6 +311,25 @@ fn types_come_with_the_plugin() {
     assert!(titles(&host).iter().all(|(level, ..)| *level == NotificationLevel::Info));
     assert!(said(&host, "Apps Script Environment Enabled", "Libraries are imported once appsscript.json lists them."));
     assert!(library(&host, crate::typings::BUNDLED_NAME).unwrap().contains("declare var SpreadsheetApp"));
+}
+
+#[test]
+fn the_menu_says_which_types_are_used() {
+    use crate::typings::{BUNDLED_LABEL, BUNDLED_NAME};
+    let host = MockHost::install().with_capabilities(&CAPABILITIES);
+    host.set_declared_commands(&COMMANDS);
+    host.set_project_root(Some(ROOT));
+    let mut main = Main::default();
+    run(&mut main, &host, "enable", None);
+    assert!(menu_has(&host, &format!("✓ {BUNDLED_LABEL}")));
+    // both versions are those of the file
+    let versions: Vec<_> = BUNDLED_LABEL.split(" + ").filter_map(|p| p.rsplit(' ').next()).collect();
+    assert_eq!(BUNDLED_NAME, format!("google-apps-script.{}.d.ts", versions.join("-")));
+
+    host.add_file(&format!("{TYPES}/index.d.ts"), "");
+    run(&mut main, &host, "toggle-base", None);
+    run(&mut main, &host, "toggle-base", None);
+    assert!(menu_has(&host, "✓ @types/google-apps-script (from node_modules)"));
 }
 
 #[test]
@@ -498,7 +517,7 @@ fn a_failed_download_is_reported_once_and_uses_the_attached_files() {
 
 // Libraries that only appsscript.json names
 
-const MASTER_ONLY: &str = "@types/google-apps-script, MASTER";
+const MASTER_ONLY: &str = "@types/google-apps-script (from node_modules), MASTER";
 
 fn head_manifest() -> String {
     MANIFEST.replace("false", "true")
@@ -576,14 +595,14 @@ fn imported_libraries_follow_the_manifest() {
     // switched off, it stays off when the manifest changes
     run(&mut main, &host, "toggle-library", Some("MASTER"));
     change_manifest(&mut main, &host, &MANIFEST.replace("57", "58"));
-    assert_eq!(active(&host), "@types/google-apps-script");
+    assert_eq!(active(&host), "@types/google-apps-script (from node_modules)");
     run(&mut main, &host, "import-library", None);
     assert_eq!(active(&host), MASTER_ONLY);
     // broken while it is edited
     change_manifest(&mut main, &host, "{ \"dependencies\": ");
     assert_eq!(active(&host), MASTER_ONLY);
     change_manifest(&mut main, &host, "{}");
-    assert_eq!(active(&host), "@types/google-apps-script");
+    assert_eq!(active(&host), "@types/google-apps-script (from node_modules)");
     change_manifest(&mut main, &host, MANIFEST);
     assert_eq!(active(&host), MASTER_ONLY);
 }
@@ -599,7 +618,7 @@ fn a_removed_library_stays_away_until_it_is_imported() {
     }
     run(&mut main, &host, "configure", None);
     change_manifest(&mut main, &host, &MANIFEST.replace("57", "58"));
-    assert_eq!(active(&host), "@types/google-apps-script");
+    assert_eq!(active(&host), "@types/google-apps-script (from node_modules)");
     assert_eq!(host.storage()["libraries"], "[]");
     run(&mut main, &host, "import-library", None);
     assert_eq!(active(&host), MASTER_ONLY);

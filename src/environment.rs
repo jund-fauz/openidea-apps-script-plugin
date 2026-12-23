@@ -19,6 +19,7 @@ const MAX_FILES: u32 = 5000;
 /// Larger files are bundles, not sources.
 const MAX_SIZE: usize = 2 << 20;
 pub const BASE: &str = "@types/google-apps-script";
+const OWN_LABEL: &str = "@types/google-apps-script (from node_modules)";
 
 /// Path and text of files.
 pub type Sources = Vec<(String, String)>;
@@ -301,6 +302,11 @@ pub fn write_changed(path: &str, text: &str) {
 
 pub fn has_base_types(project: &Project) -> bool {
     project.exists(BASE_INDEX).unwrap_or(false)
+}
+
+/// Which Apps Script types the project gets, for display.
+pub fn base_label(project: &Project) -> &'static str {
+    if has_base_types(project) { OWN_LABEL } else { typings::BUNDLED_LABEL }
 }
 
 /// Puts the types that come with the plugin where the language server can read them.
