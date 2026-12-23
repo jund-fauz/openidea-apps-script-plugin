@@ -16,9 +16,10 @@
 | [0004](decisions/0004-id-publisher-jund-fauz.md) | ID plugin memakai publisher `jund-fauz` | Berlaku |
 | [0005](decisions/0005-import-dari-appsscript-json.md) | Library diimpor dari `appsscript.json`, tanpa memilih folder | Berlaku |
 | [0006](decisions/0006-library-skrip-lewat-api.md) | Tipe dan library lewat API library skrip, tanpa `jsconfig.json` | Berlaku |
+| [0007](decisions/0007-schema-dari-paket-jsr.md) | Tipe bawaan ditambah schema dari `@jund-fauz/google-apps-script-types` | Berlaku |
 
 ## Jurnal
 
-- [2026-12-23](journal/2026-12-23.md): import dari `appsscript.json`, 0.6.0; ikon plugin, 0.7.0; tanpa `jsconfig.json`, 0.8.0
+- [2026-12-23](journal/2026-12-23.md): import dari `appsscript.json`, 0.6.0; ikon plugin, 0.7.0; tanpa `jsconfig.json`, 0.8.0; schema dari paket JSR, 0.9.0
 - [2026-12-22](journal/2026-12-22.md): versi library, sambungan otomatis, 0.3.0; ID baru, 0.4.0; siap registry, 0.5.0
 - [2026-12-21](journal/2026-12-21.md): port pertama, 0.1.0; tipe dibawa plugin, 0.2.0

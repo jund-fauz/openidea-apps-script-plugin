@@ -16,3 +16,4 @@ const own = shared(1)
  * @param {Storage} given
  */
 function use(given) { return given }
+const specs = Sheets.Spreadsheets.get('').sheets[0].filterViews[0].filterSpecs

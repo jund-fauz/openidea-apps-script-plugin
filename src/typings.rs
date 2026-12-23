@@ -14,9 +14,9 @@ use crate::types::Ty;
 /// Generated files by name.
 pub type Files = BTreeMap<String, String>;
 
-/// The copy of the types that comes with the plugin (`assets/bundle-types.py`). The version is in
+/// The copy of the types that comes with the plugin (`assets/bundle-types.py`). The versions are in
 /// the name, so that a newer copy doesn't have to be compared with an older one.
-pub const BUNDLED_NAME: &str = "google-apps-script.2.0.19.d.ts";
+pub const BUNDLED_NAME: &str = "google-apps-script.2.0.19-0.2.0.d.ts";
 pub const BUNDLED: &str = include_str!("../assets/google-apps-script.d.ts");
 
 /// TypeScript's own libraries that Apps Script has: no DOM.

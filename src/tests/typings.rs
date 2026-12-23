@@ -83,6 +83,26 @@ fn a_jsconfig_of_an_earlier_version_is_known() {
     assert!(!is_own_jsconfig(&old("./my.base.json", "")));
 }
 
+/// `@types/google-apps-script` alone lacks these.
+#[test]
+fn the_types_of_the_plugin_have_the_newer_schemas() {
+    let f = Fixture::master(
+        "/** @param {GoogleAppsScript.Sheets.Schema.Request} requests */
+        function send(...requests) { return requests.flat() }",
+    )
+    .with_types(BUNDLED);
+    let problems = |request: &str| -> Vec<String> {
+        f.check(&format!("const {{ send }} = MASTER\nsend({request})"), |w| {
+            crate::checks::diagnostics(w).into_iter().map(|d| d.message).collect()
+        })
+    };
+    assert_eq!(problems("{ trimWhitespace: {}, deleteDuplicates: {}, updateCells: {} }"), Vec::<String>::new());
+    assert_eq!(
+        problems("{ bad: 1 }"),
+        ["Unknown key 'bad' in an object for parameter type GoogleAppsScript.Sheets.Schema.Request"]
+    );
+}
+
 /// Writes the files to `$TYPINGS_OUT` for `tests/typescript.sh`.
 #[test]
 #[ignore = "run by tests/typescript.sh"]

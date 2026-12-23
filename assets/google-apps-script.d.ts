@@ -22,6 +22,10 @@ MIT License
     LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE
+
+Schemas and fields it lacks are from @jund-fauz/google-apps-script-types 0.2.0
+(https://jsr.io/@jund-fauz/google-apps-script-types), under the Mozilla Public License 2.0:
+https://mozilla.org/MPL/2.0/
 */
 declare namespace GoogleAppsScript {
     type BigNumber = any;
@@ -33037,6 +33041,10 @@ declare namespace GoogleAppsScript {
                         sharingFoldersRequiresOrganizerPermission?: boolean;
                         /**Whether access to items inside this Team Drive is restricted to members of this Team Drive.*/
                         teamMembersOnly?: boolean;
+                        /**
+                         * Download restrictions applied by shared drive managers.
+                         */
+                        downloadRestriction?: DownloadRestriction;
                     }
                     /**A list of Team Drives.*/
                     interface TeamDriveList {
@@ -33091,6 +33099,11 @@ declare namespace GoogleAppsScript {
                         canShare?: boolean;
                         /**Whether the current user can trash children from folders in this Team Drive.*/
                         canTrashChildren?: boolean;
+                        /**
+                         * Output only. Whether the current user can change organizer-applied download restrictions of this shared drive.
+                         * Output only (read-only).
+                         */
+                        canChangeDownloadRestriction?: boolean;
                     }
                     /**An image file and cropping parameters from which a background image for this Team Drive is set. This is a write only field; it can only be set on `drive.teamdrives.update` requests that don't set `themeId`.When specified,all fields of the `backgroundImageFile`must be set.*/
                     interface TeamDriveBackgroundImageFile {
@@ -33212,6 +33225,16 @@ declare namespace GoogleAppsScript {
                         kind?: string;
                         /**The last time the reply was modified (RFC 3339 date-time).*/
                         modifiedTime?: string;
+                        /**
+                         * Output only. The email address of the user assigned to this comment. If no user is assigned, the field is unset.
+                         * Output only (read-only).
+                         */
+                        assigneeEmailAddress?: string;
+                        /**
+                         * Output only. A list of email addresses for users mentioned in this comment. If no users are mentioned, the list is empty.
+                         * Output only (read-only).
+                         */
+                        mentionedEmailAddresses?: string[];
                     }
                     interface PermissionTeamDrivePermissionDetails {
                         /**Deprecated: Output only. Use `permissionDetails/inherited` instead.*/
@@ -33274,6 +33297,10 @@ declare namespace GoogleAppsScript {
                         type?: string;
                         /**Indicates the view for this permission. Only populated for permissions that belong to a view. 'published' is the only supported value.*/
                         view?: string;
+                        /**
+                         * When `true`, only organizers, owners, and users with permissions added directly on the item can access it.
+                         */
+                        inheritedPermissionsDisabled?: boolean;
                     }
                     /**This resource represents a long-running operation that is the result of a network API call.*/
                     interface Operation {
@@ -33404,6 +33431,10 @@ declare namespace GoogleAppsScript {
                         targetMimeType?: string;
                         /**Output only. The ResourceKey for the target file.*/
                         targetResourceKey?: string;
+                        /**
+                         * Output only. The URL that this shortcut points to. Only populated for shortcuts with the MIME type `application/vnd.google-apps.external-shortcut`. Never set together with `targetId`.
+                         */
+                        targetUrl?: string;
                     }
                     /**A list of files.*/
                     interface FileList {
@@ -33580,6 +33611,26 @@ declare namespace GoogleAppsScript {
                         canTrashChildren?: boolean;
                         /**Output only. Whether the current user can restore this file from trash.*/
                         canUntrash?: boolean;
+                        /**
+                         * Whether the current user can access this file via Gen AI features. For more information, see [Drive MCP file eligibility](https://developers.google.com/workspace/drive/api/guides/drive-mcp-server-file-eligibility).
+                         */
+                        canAccessViaGenAi?: boolean;
+                        /**
+                         * Output only. Whether the current user can change the owner or organizer-applied download restrictions of the file.
+                         */
+                        canChangeItemDownloadRestriction?: boolean;
+                        /**
+                         * Whether a user can disable inherited permissions.
+                         */
+                        canDisableInheritedPermissions?: boolean;
+                        /**
+                         * Whether a user can re-enable inherited permissions.
+                         */
+                        canEnableInheritedPermissions?: boolean;
+                        /**
+                         * Whether the current user can start an approval on the file.
+                         */
+                        canStartApproval?: boolean;
                     }
                     /**The metadata for a file. Some resource methods (such as `files.update`) require a `fileId`. Use the `files.list` method to retrieve the ID for a file.*/
                     interface File {
@@ -33709,6 +33760,18 @@ declare namespace GoogleAppsScript {
                         webViewLink?: string;
                         /**Whether users with only `writer` permission can modify the file's permissions. Not populated for items in shared drives.*/
                         writersCanShare?: boolean;
+                        /**
+                         * Client Side Encryption related details. Contains details about the encryption state of the file and details regarding the encryption mechanism that clients need to use when decrypting the contents of this item. This will only be present on files and not on folders or shortcuts.
+                         */
+                        clientEncryptionDetails?: ClientEncryptionDetails;
+                        /**
+                         * Download restrictions applied on the file.
+                         */
+                        downloadRestrictions?: DownloadRestrictionsMetadata;
+                        /**
+                         * Whether this file has inherited permissions disabled. Inherited permissions are enabled by default.
+                         */
+                        inheritedPermissionsDisabled?: boolean;
                     }
                     /**A set of restrictions that apply to this shared drive or items inside this shared drive. Note that restrictions can't be set when creating a shared drive. To add a restriction, first create a shared drive and then use `drives.update` to add restrictions.*/
                     interface DriveRestrictions {
@@ -33722,6 +33785,10 @@ declare namespace GoogleAppsScript {
                         driveMembersOnly?: boolean;
                         /**If true, only users with the organizer role can share folders. If false, users with either the organizer role or the file organizer role can share folders.*/
                         sharingFoldersRequiresOrganizerPermission?: boolean;
+                        /**
+                         * Download restrictions applied by shared drive managers.
+                         */
+                        downloadRestriction?: DownloadRestriction;
                     }
                     /**A list of shared drives.*/
                     interface DriveList {
@@ -33774,6 +33841,10 @@ declare namespace GoogleAppsScript {
                         canShare?: boolean;
                         /**Output only. Whether the current user can trash children from folders in this shared drive.*/
                         canTrashChildren?: boolean;
+                        /**
+                         * Output only. Whether the current user can change organizer-applied download restrictions of this shared drive.
+                         */
+                        canChangeDownloadRestriction?: boolean;
                     }
                     /**An image file and cropping parameters from which a background image for this shared drive is set. This is a write only field; it can only be set on `drive.drives.update` requests that don't set `themeId`. When specified, all fields of the `backgroundImageFile` must be set.*/
                     interface DriveBackgroundImageFile {
@@ -33872,6 +33943,16 @@ declare namespace GoogleAppsScript {
                         replies?: Drive_v3.Drive.V3.Schema.Reply[];
                         /**Output only. Whether the comment has been resolved by one of its replies.*/
                         resolved?: boolean;
+                        /**
+                         * Output only. The email address of the user assigned to this comment. If no user is assigned, the field is unset.
+                         * Output only (read-only).
+                         */
+                        assigneeEmailAddress?: string;
+                        /**
+                         * Output only. A list of email addresses for users mentioned in this comment. If no users are mentioned, the list is empty.
+                         * Output only (read-only).
+                         */
+                        mentionedEmailAddresses?: string[];
                     }
                     /**A notification channel used to watch for resource changes.*/
                     interface Channel {
@@ -34057,6 +34138,468 @@ declare namespace GoogleAppsScript {
                         teamDriveThemes?: Drive_v3.Drive.V3.Schema.AboutTeamDriveThemes[];
                         /**The authenticated user.*/
                         user?: Drive_v3.Drive.V3.Schema.User;
+                    }
+                    /**
+                     * Allows creating an approval on a file.
+                     */
+                    interface StartApprovalRequest {
+                        /**
+                         * Optional. The time that the approval is due.
+                         * Format: google-datetime
+                         */
+                        dueTime?: string;
+                        /**
+                         * Optional. The behavior of the approval when the file content changes.
+                         * - `FILE_CONTENT_CHANGE_BEHAVIOR_UNSPECIFIED`: The behavior is unspecified.
+                         * - `RESET_APPROVAL`: Any ReviewerResponse with a Response of `APPROVED` will be reset to `NO_DECISION` when the file content changes while the approval has a Status of `IN_PROGRESS`. When the approval has a Status of `APPROVED` and `RESET_APPROVAL` is selected, the file is locked.
+                         * - `NO_APPROVAL_ACTION`: No action is taken when the file content changes.
+                         */
+                        fileContentChangeBehavior?: "FILE_CONTENT_CHANGE_BEHAVIOR_UNSPECIFIED" | "NO_APPROVAL_ACTION" | "RESET_APPROVAL";
+                        /**
+                         * Optional. Whether to lock the file when starting the approval.
+                         */
+                        lockFile?: boolean;
+                        /**
+                         * Optional. A message to send to reviewers when notifying them of the approval request.
+                         */
+                        message?: string;
+                        /**
+                         * Required. The emails of the users who are set to review the approval.
+                         */
+                        reviewerEmails?: string[];
+                    }
+                    /**
+                     * A response on an approval made by a specific reviewer.
+                     */
+                    interface ReviewerResponse {
+                        /**
+                         * This is always drive#reviewerResponse.
+                         */
+                        kind?: string;
+                        /**
+                         * A reviewer’s response for the approval.
+                         * - `RESPONSE_UNSPECIFIED`: The response was set to an unrecognized value.
+                         * - `NO_RESPONSE`: The reviewer hasn't responded.
+                         * - `APPROVED`: The reviewer has approved the item.
+                         * - `DECLINED`: The reviewer has declined the item.
+                         */
+                        response?: "APPROVED" | "DECLINED" | "NO_RESPONSE" | "RESPONSE_UNSPECIFIED";
+                        /**
+                         * The user that's responsible for this response.
+                         */
+                        reviewer?: User;
+                    }
+                    /**
+                     * Request message for resolving an AccessProposal on a file.
+                     */
+                    interface ResolveAccessProposalRequest {
+                        /**
+                         * Required. The action to take on the access proposal.
+                         * - `ACTION_UNSPECIFIED`: Unspecified action
+                         * - `ACCEPT`: The user accepts the access proposal. Note: If this action is used, the `role` field must have at least one value.
+                         * - `DENY`: The user denies the access proposal.
+                         */
+                        action?: "ACCEPT" | "ACTION_UNSPECIFIED" | "DENY";
+                        /**
+                         * Optional. The roles that the approver has allowed, if any. For more information, see [Roles and permissions](https://developers.google.com/workspace/drive/api/guides/ref-roles). Note: This field is required for the `ACCEPT` action.
+                         */
+                        role?: string[];
+                        /**
+                         * Optional. Whether to send an email to the requester when the access proposal is denied or accepted.
+                         */
+                        sendNotification?: boolean;
+                        /**
+                         * Optional. Indicates the view for this access proposal. This should only be set when the proposal belongs to a view. Only `published` is supported.
+                         */
+                        view?: string;
+                    }
+                    /**
+                     * Representation of a reviewer replacement.
+                     */
+                    interface ReplaceReviewer {
+                        /**
+                         * Required. The email of the reviewer to add.
+                         */
+                        addedReviewerEmail?: string;
+                        /**
+                         * Required. The email of the reviewer to remove.
+                         */
+                        removedReviewerEmail?: string;
+                    }
+                    /**
+                     * Request for reassigning an approval. Reviewers can be added or replaced, but not removed.
+                     */
+                    interface ReassignApprovalRequest {
+                        /**
+                         * Optional. The list of reviewers to add.
+                         */
+                        addReviewers?: AddReviewer[];
+                        /**
+                         * Optional. A message to send to the new reviewers. This message is included in notifications for the action and in the approval activity log.
+                         */
+                        message?: string;
+                        /**
+                         * Optional. The list of reviewer replacements.
+                         */
+                        replaceReviewers?: ReplaceReviewer[];
+                    }
+                    interface PermissionTeamDrivePermissionDetailsItem {
+                        /**
+                         * Deprecated: Output only. Use `permissionDetails/inherited` instead.
+                         * @deprecated
+                         */
+                        inherited?: boolean;
+                        /**
+                         * Deprecated: Output only. Use `permissionDetails/inheritedFrom` instead.
+                         * @deprecated
+                         */
+                        inheritedFrom?: string;
+                        /**
+                         * Deprecated: Output only. Use `permissionDetails/role` instead.
+                         * @deprecated
+                         */
+                        role?: string;
+                        /**
+                         * Deprecated: Output only. Use `permissionDetails/permissionType` instead.
+                         * @deprecated
+                         */
+                        teamDrivePermissionType?: string;
+                    }
+                    interface PermissionPermissionDetailsItem {
+                        /**
+                         * Output only. Whether this permission is inherited. This field is always populated. This is an output-only field.
+                         */
+                        inherited?: boolean;
+                        /**
+                         * Output only. The ID of the item from which this permission is inherited. This is only populated for items in shared drives.
+                         * Output only (read-only).
+                         */
+                        inheritedFrom?: string;
+                        /**
+                         * Output only. The permission type for this user. Supported values include: * `file` * `member`
+                         */
+                        permissionType?: string;
+                        /**
+                         * Output only. The primary role for this user. Supported values include: * `owner` * `organizer` * `fileOrganizer` * `writer` * `commenter` * `reader` For more information, see [Roles and permissions](https://developers.google.com/workspace/drive/api/guides/ref-roles).
+                         */
+                        role?: string;
+                    }
+                    /**
+                     * The response to an access proposal list request.
+                     */
+                    interface ListAccessProposalsResponse {
+                        /**
+                         * The list of access proposals. This field is only populated in Drive API v3.
+                         */
+                        accessProposals?: AccessProposal[];
+                        /**
+                         * The continuation token for the next page of results. This will be absent if the end of the results list has been reached. If the token is rejected for any reason, it should be discarded, and pagination should be restarted from the first page of results.
+                         */
+                        nextPageToken?: string;
+                    }
+                    /**
+                     * JWT and associated metadata used to generate CSE files.
+                     */
+                    interface GenerateCseTokenResponse {
+                        /**
+                         * The current Key ACL Service (KACLS) ID associated with the JWT.
+                         * Format: int64
+                         */
+                        currentKaclsId?: string;
+                        /**
+                         * Name of the KACLs that the returned KACLs ID points to.
+                         */
+                        currentKaclsName?: string;
+                        /**
+                         * The fileId for which the JWT was generated.
+                         */
+                        fileId?: string;
+                        /**
+                         * The signed JSON Web Token (JWT) for the file.
+                         */
+                        jwt?: string;
+                        /**
+                         * Output only. Identifies what kind of resource this is. Value: the fixed string `"drive#generateCseTokenResponse"`.
+                         */
+                        kind?: string;
+                    }
+                    /**
+                     * Download restrictions applied to the file.
+                     */
+                    interface DownloadRestrictionsMetadata {
+                        /**
+                         * Output only. The effective download restriction applied to this file. This considers all restriction settings and DLP rules.
+                         */
+                        effectiveDownloadRestrictionWithContext?: DownloadRestriction;
+                        /**
+                         * The download restriction of the file applied directly by the owner or organizer. This doesn't take into account shared drive settings or DLP rules.
+                         */
+                        itemDownloadRestriction?: DownloadRestriction;
+                    }
+                    /**
+                     * A restriction for copy and download of the file.
+                     */
+                    interface DownloadRestriction {
+                        /**
+                         * Whether download and copy is restricted for readers.
+                         */
+                        restrictedForReaders?: boolean;
+                        /**
+                         * Whether download and copy is restricted for writers. If true, download is also restricted for readers.
+                         */
+                        restrictedForWriters?: boolean;
+                    }
+                    /**
+                     * Representation of the CSE DecryptionMetadata.
+                     */
+                    interface DecryptionMetadata {
+                        /**
+                         * Chunk size used if content was encrypted with the AES 256 GCM Cipher. Possible values are: - default - small
+                         */
+                        aes256GcmChunkSize?: string;
+                        /**
+                         * The URL-safe Base64 encoded HMAC-SHA256 digest of the resource metadata with its DEK (Data Encryption Key); see https://developers.google.com/workspace/cse/reference
+                         */
+                        encryptionResourceKeyHash?: string;
+                        /**
+                         * The signed JSON Web Token (JWT) which can be used to authorize the requesting user with the Key ACL Service (KACLS). The JWT asserts that the requesting user has at least read permissions on the file.
+                         */
+                        jwt?: string;
+                        /**
+                         * The ID of the KACLS (Key ACL Service) used to encrypt the file.
+                         * Format: int64
+                         */
+                        kaclsId?: string;
+                        /**
+                         * The name of the KACLS (Key ACL Service) used to encrypt the file.
+                         */
+                        kaclsName?: string;
+                        /**
+                         * Key format for the unwrapped key. Must be `tinkAesGcmKey`.
+                         */
+                        keyFormat?: string;
+                        /**
+                         * The URL-safe Base64 encoded wrapped key used to encrypt the contents of the file.
+                         */
+                        wrappedKey?: string;
+                    }
+                    /**
+                     * Request for declining an approval as a reviewer.
+                     */
+                    interface DeclineApprovalRequest {
+                        /**
+                         * Optional. A message to accompany the reviewer response on the approval. This message is included in notifications for the action and in the approval activity log.
+                         */
+                        message?: string;
+                    }
+                    /**
+                     * Request for commenting on an approval.
+                     */
+                    interface CommentApprovalRequest {
+                        /**
+                         * Required. A message to comment on the approval. This message is included in notifications for the action and in the approval activity log.
+                         */
+                        message?: string;
+                    }
+                    /**
+                     * Details about the client-side encryption applied to the file.
+                     */
+                    interface ClientEncryptionDetails {
+                        /**
+                         * The metadata used for client-side operations.
+                         */
+                        decryptionMetadata?: DecryptionMetadata;
+                        /**
+                         * The encryption state of the file. The values expected here are: - encrypted - unencrypted
+                         */
+                        encryptionState?: string;
+                    }
+                    /**
+                     * Request for cancelling an approval as an initiator.
+                     */
+                    interface CancelApprovalRequest {
+                        /**
+                         * Optional. A message to accompany the cancellation of the approval. This message is included in notifications for the action and in the approval activity log.
+                         */
+                        message?: string;
+                    }
+                    /**
+                     * Request for approving an approval as a reviewer.
+                     */
+                    interface ApproveApprovalRequest {
+                        /**
+                         * Optional. A message to accompany the reviewer response on the approval. This message is included in notifications for the action and in the approval activity log.
+                         */
+                        message?: string;
+                    }
+                    /**
+                     * The response of an approvals list request.
+                     */
+                    interface ApprovalList {
+                        /**
+                         * The list of approvals. If `nextPageToken` is populated, then this list may be incomplete and an additional page of results should be fetched.
+                         */
+                        items?: Approval[];
+                        /**
+                         * This is always drive#approvalList
+                         */
+                        kind?: string;
+                        /**
+                         * The page token for the next page of approvals. This is absent if the end of the approvals list has been reached. If the token is rejected for any reason, it should be discarded, and pagination should be restarted from the first page of results.
+                         */
+                        nextPageToken?: string;
+                    }
+                    /**
+                     * Metadata for an approval. An approval is a review or approve process for a Drive item.
+                     */
+                    interface Approval {
+                        /**
+                         * The approval ID.
+                         */
+                        approvalId?: string;
+                        /**
+                         * The revision ID of the file when the approval completed successfully. This is only set when the approval status is `APPROVED`.
+                         */
+                        approvedRevisionId?: string;
+                        /**
+                         * The time the approval was completed.
+                         * Format: google-datetime
+                         */
+                        completeTime?: string;
+                        /**
+                         * The time the approval was created.
+                         * Format: google-datetime
+                         */
+                        createTime?: string;
+                        /**
+                         * The time that the approval is due.
+                         * Format: google-datetime
+                         */
+                        dueTime?: string;
+                        /**
+                         * The behavior of the approval when the file content changes.
+                         * - `FILE_CONTENT_CHANGE_BEHAVIOR_UNSPECIFIED`: The behavior is unspecified.
+                         * - `RESET_APPROVAL`: Any ReviewerResponse with a Response of `APPROVED` will be reset to `NO_DECISION` when the file content changes while the approval has a Status of `IN_PROGRESS`. When the approval has a Status of `APPROVED` and `RESET_APPROVAL` is selected, the file is locked.
+                         * - `NO_APPROVAL_ACTION`: No action is taken when the file content changes.
+                         */
+                        fileContentChangeBehavior?: "FILE_CONTENT_CHANGE_BEHAVIOR_UNSPECIFIED" | "NO_APPROVAL_ACTION" | "RESET_APPROVAL";
+                        /**
+                         * The user that requested the approval.
+                         */
+                        initiator?: User;
+                        /**
+                         * This is always drive#approval.
+                         */
+                        kind?: string;
+                        /**
+                         * The most recent time the approval was modified.
+                         * Format: google-datetime
+                         */
+                        modifyTime?: string;
+                        /**
+                         * The responses made on the approval by reviewers.
+                         */
+                        reviewerResponses?: ReviewerResponse[];
+                        /**
+                         * The status of the approval at the time this resource was requested.
+                         * - `STATUS_UNSPECIFIED`: The approval status has not been set or was set to an invalid value.
+                         * - `IN_PROGRESS`: The approval process has started and not finished.
+                         * - `APPROVED`: The approval process is finished and the target was approved.
+                         * - `CANCELLED`: The approval process was cancelled before it finished.
+                         * - `DECLINED`: The approval process is finished and the target was declined.
+                         */
+                        status?: "APPROVED" | "CANCELLED" | "DECLINED" | "IN_PROGRESS" | "STATUS_UNSPECIFIED";
+                        /**
+                         * Target file id of the approval.
+                         */
+                        targetFileId?: string;
+                    }
+                    /**
+                     * Representation of a reviewer addition.
+                     */
+                    interface AddReviewer {
+                        /**
+                         * Required. The email of the reviewer to add.
+                         */
+                        addedReviewerEmail?: string;
+                    }
+                    /**
+                     * A wrapper for the role and view of an access proposal. For more information, see [Roles and permissions](https://developers.google.com/workspace/drive/api/guides/ref-roles).
+                     */
+                    interface AccessProposalRoleAndView {
+                        /**
+                         * The role that was proposed by the requester. The supported values are: * `writer` * `commenter` * `reader`
+                         */
+                        role?: string;
+                        /**
+                         * Indicates the view for this access proposal. Only populated for proposals that belong to a view. Only `published` is supported.
+                         */
+                        view?: string;
+                    }
+                    /**
+                     * Manage outstanding access proposals on a file.
+                     */
+                    interface AccessProposal {
+                        /**
+                         * The creation time.
+                         * Format: google-datetime
+                         */
+                        createTime?: string;
+                        /**
+                         * The file ID that the proposal for access is on.
+                         */
+                        fileId?: string;
+                        /**
+                         * The ID of the access proposal.
+                         */
+                        proposalId?: string;
+                        /**
+                         * The email address of the user that will receive permissions, if accepted.
+                         */
+                        recipientEmailAddress?: string;
+                        /**
+                         * The message that the requester added to the proposal.
+                         */
+                        requestMessage?: string;
+                        /**
+                         * The email address of the requesting user.
+                         */
+                        requesterEmailAddress?: string;
+                        /**
+                         * A wrapper for the role and view of an access proposal. For more information, see [Roles and permissions](https://developers.google.com/workspace/drive/api/guides/ref-roles).
+                         */
+                        rolesAndViews?: AccessProposalRoleAndView[];
+                    }
+                    interface AboutTeamDriveThemesItem {
+                        /**
+                         * Deprecated: Use `driveThemes/backgroundImageLink` instead.
+                         * @deprecated
+                         */
+                        backgroundImageLink?: string;
+                        /**
+                         * Deprecated: Use `driveThemes/colorRgb` instead.
+                         * @deprecated
+                         */
+                        colorRgb?: string;
+                        /**
+                         * Deprecated: Use `driveThemes/id` instead.
+                         * @deprecated
+                         */
+                        id?: string;
+                    }
+                    interface AboutDriveThemesItem {
+                        /**
+                         * A link to this theme's background image.
+                         */
+                        backgroundImageLink?: string;
+                        /**
+                         * The color of this theme as an RGB hex string.
+                         */
+                        colorRgb?: string;
+                        /**
+                         * The ID of the theme.
+                         */
+                        id?: string;
                     }
                 }
                 namespace Collection {
@@ -37147,12 +37690,21 @@ declare namespace GoogleAppsScript {
             }
             interface AutoResizeDimensionsRequest {
                 dimensions?: Sheets.Schema.DimensionRange | undefined;
+                /**
+                 * The dimensions on a data source sheet to automatically resize.
+                 */
+                dataSourceSheetDimensions?: DataSourceSheetDimensionRange;
             }
             interface BandedRange {
                 bandedRangeId?: number | undefined;
                 columnProperties?: Sheets.Schema.BandingProperties | undefined;
                 range?: Sheets.Schema.GridRange | undefined;
                 rowProperties?: Sheets.Schema.BandingProperties | undefined;
+                /**
+                 * Output only. The reference of the banded range, used to identify the ID that is not supported by the banded_range_id.
+                 * Output only (read-only).
+                 */
+                bandedRangeReference?: string;
             }
             interface BandingProperties {
                 /** @deprecated Use `firstBandColorStyle` instead */
@@ -37173,6 +37725,10 @@ declare namespace GoogleAppsScript {
                 position?: string | undefined;
                 title?: string | undefined;
                 titleTextPosition?: Sheets.Schema.TextPosition | undefined;
+                /**
+                 * The view window options for this axis.
+                 */
+                viewWindowOptions?: ChartAxisViewWindowOptions;
             }
             interface BasicChartDomain {
                 domain?: Sheets.Schema.ChartData | undefined;
@@ -37184,6 +37740,22 @@ declare namespace GoogleAppsScript {
                 series?: Sheets.Schema.ChartData | undefined;
                 targetAxis?: string | undefined;
                 type?: string | undefined;
+                /**
+                 * The color for elements (such as bars, lines, and points) associated with this series. If empty, a default color is used. If color is also set, this field takes precedence.
+                 */
+                colorStyle?: ColorStyle;
+                /**
+                 * Information about the data labels for this series.
+                 */
+                dataLabel?: DataLabel;
+                /**
+                 * The style for points associated with this series. Valid only if the chartType is AREA, LINE, or SCATTER. COMBO charts are also supported if the series chart type is AREA, LINE, or SCATTER. If empty, a default point style is used.
+                 */
+                pointStyle?: PointStyle;
+                /**
+                 * Style override settings for series data points.
+                 */
+                styleOverrides?: BasicSeriesDataPointStyleOverride[];
             }
             interface BasicChartSpec {
                 axis?: Sheets.Schema.BasicChartAxis[] | undefined;
@@ -37197,12 +37769,20 @@ declare namespace GoogleAppsScript {
                 series?: Sheets.Schema.BasicChartSeries[] | undefined;
                 stackedType?: string | undefined;
                 threeDimensional?: boolean | undefined;
+                /**
+                 * Controls whether to display additional data labels on stacked charts which sum the total value of all stacked values at each value along the domain axis. These data labels can only be set when chart_type is one of AREA, BAR, COLUMN, COMBO or STEPPED_AREA and stacked_type is either STACKED or PERCENT_STACKED. In addition, for COMBO, this will only be supported if there is only one type of stackable series type or one type has more series than the others and each of the other types have no more than one series. For example, if a chart has two stacked bar series and one area series, the total data labels will be supported. If it has three bar series and two area series, total data labels are not allowed. Neither CUSTOM nor placement can be set on the total_data_label.
+                 */
+                totalDataLabel?: DataLabel;
             }
             interface BasicFilter {
                 criteria?: object | undefined;
                 range?: Sheets.Schema.GridRange | undefined;
                 sortSpecs?: Sheets.Schema.SortSpec[] | undefined;
                 tableId?: string | undefined;
+                /**
+                 * The filter criteria per column. Both criteria and filter_specs are populated in responses. If both fields are specified in an update request, this field takes precedence.
+                 */
+                filterSpecs?: FilterSpec[];
             }
             interface BatchClearValuesByDataFilterRequest {
                 dataFilters?: Sheets.Schema.DataFilter[] | undefined;
@@ -37237,11 +37817,27 @@ declare namespace GoogleAppsScript {
                 requests?: Sheets.Schema.Request[] | undefined;
                 responseIncludeGridData?: boolean | undefined;
                 responseRanges?: string[] | undefined;
+                /**
+                 * The comments view mode to apply to the spreadsheet. This allows viewing the spreadsheet with comments omitted or included. If one is not specified, COMMENTS_VIEW_MODE_OMITTED is used. Meaningful only if include_spreadsheet_in_response is 'true'.
+                 * - `COMMENTS_VIEW_MODE_UNSPECIFIED`: The CommentsViewMode is unspecified; COMMENTS_VIEW_MODE_OMITTED is applied.
+                 * - `COMMENTS_VIEW_MODE_DEFAULT_FOR_CURRENT_ACCESS`: The CommentsViewMode applied to the returned spreadsheet depends on the user's current access level. If the user only has view access, COMMENTS_VIEW_MODE_OMITTED is applied. Otherwise, COMMENTS_VIEW_MODE_INCLUDED is applied.
+                 * - `COMMENTS_VIEW_MODE_OMITTED`: The returned spreadsheet has comments omitted.
+                 * - `COMMENTS_VIEW_MODE_INCLUDED`: The returned spreadsheet has comments included. Requests to retrieve a spreadsheet using this mode will return a 403 error if the user does not have permission to view comments.
+                 */
+                commentsViewMode?: "COMMENTS_VIEW_MODE_DEFAULT_FOR_CURRENT_ACCESS" | "COMMENTS_VIEW_MODE_INCLUDED" | "COMMENTS_VIEW_MODE_OMITTED" | "COMMENTS_VIEW_MODE_UNSPECIFIED";
             }
             interface BatchUpdateSpreadsheetResponse {
                 replies?: Sheets.Schema.Response[] | undefined;
                 spreadsheetId?: string | undefined;
                 updatedSpreadsheet?: Sheets.Schema.Spreadsheet | undefined;
+                /**
+                 * Whether comment updates were applied in the batch request.
+                 * - `COMMENT_UPDATE_STATE_UNSPECIFIED`: The status of comment updates is unspecified.
+                 * - `NO_UPDATES_REQUESTED`: No comment updates were requested in the batch request.
+                 * - `ALL_SAVED`: All requested comment updates were applied in the batch request.
+                 * - `ALL_FAILED_UNKNOWN_REASON`: All requested comment updates failed.
+                 */
+                commentUpdateState?: "ALL_FAILED_UNKNOWN_REASON" | "ALL_SAVED" | "COMMENT_UPDATE_STATE_UNSPECIFIED" | "NO_UPDATES_REQUESTED";
             }
             interface BatchUpdateValuesByDataFilterRequest {
                 data?: Sheets.Schema.DataFilterValueRange[] | undefined;
@@ -37276,6 +37872,10 @@ declare namespace GoogleAppsScript {
             interface BooleanCondition {
                 type?: string | undefined;
                 values?: Sheets.Schema.ConditionValue[] | undefined;
+                /**
+                 * Optional. Whether multiple selections are allowed. Supported for data validation ONE_OF_LIST and ONE_OF_RANGE conditions with chip custom UI mode.
+                 */
+                allowMultipleSelections?: boolean;
             }
             interface BooleanRule {
                 condition?: Sheets.Schema.BooleanCondition | undefined;
@@ -37307,6 +37907,10 @@ declare namespace GoogleAppsScript {
                 groupIds?: Sheets.Schema.ChartData | undefined;
                 legendPosition?: string | undefined;
                 series?: Sheets.Schema.ChartData | undefined;
+                /**
+                 * The bubble border color. If bubble_border_color is also set, this field takes precedence.
+                 */
+                bubbleBorderColorStyle?: ColorStyle;
             }
             interface CandlestickChartSpec {
                 data?: Sheets.Schema.CandlestickData[] | undefined;
@@ -37336,6 +37940,19 @@ declare namespace GoogleAppsScript {
                 textFormatRuns?: Sheets.Schema.TextFormatRun[] | undefined;
                 userEnteredFormat?: Sheets.Schema.CellFormat | undefined;
                 userEnteredValue?: Sheets.Schema.ExtendedValue | undefined;
+                /**
+                 * Optional. Runs of chips applied to subsections of the cell. Properties of a run start at a specific index in the text and continue until the next run. When reading, all chipped and non-chipped runs are included. Non-chipped runs will have an empty Chip. When writing, only runs with chips are included. Runs containing chips are of length 1 and are represented in the user-entered text by an “@” placeholder symbol. New runs will overwrite any prior runs. Writing a new user_entered_value will erase previous runs.
+                 */
+                chipRuns?: ChipRun[];
+                /**
+                 * Output only. Information about a data source formula on the cell. The field is set if user_entered_value is a formula referencing some DATA_SOURCE sheet, e.g. `=SUM(DataSheet!Column)`.
+                 * Output only (read-only).
+                 */
+                dataSourceFormula?: DataSourceFormula;
+                /**
+                 * A data source table anchored at this cell. The size of data source table itself is computed dynamically based on its configuration. Only the first cell of the data source table contains the data source table definition. The other cells will contain the display values of the data source table result in their effective_value fields.
+                 */
+                dataSourceTable?: DataSourceTable;
             }
             interface CellFormat {
                 /** @deprecated Use `backgroundColorStyle` instead */
@@ -37354,6 +37971,25 @@ declare namespace GoogleAppsScript {
             }
             interface ChartData {
                 sourceRange?: Sheets.Schema.ChartSourceRange | undefined;
+                /**
+                 * The aggregation type for the series of a data source chart. Only supported for data source charts.
+                 * - `CHART_AGGREGATE_TYPE_UNSPECIFIED`: Default value, do not use.
+                 * - `AVERAGE`: Average aggregate function.
+                 * - `COUNT`: Count aggregate function.
+                 * - `MAX`: Maximum aggregate function.
+                 * - `MEDIAN`: Median aggregate function.
+                 * - `MIN`: Minimum aggregate function.
+                 * - `SUM`: Sum aggregate function.
+                 */
+                aggregateType?: "AVERAGE" | "CHART_AGGREGATE_TYPE_UNSPECIFIED" | "COUNT" | "MAX" | "MEDIAN" | "MIN" | "SUM";
+                /**
+                 * The reference to the data source column that the data reads from.
+                 */
+                columnReference?: DataSourceColumnReference;
+                /**
+                 * The rule to group the data by if the ChartData backs the domain of a data source chart. Only supported for data source charts.
+                 */
+                groupRule?: ChartGroupRule;
             }
             interface ChartSourceRange {
                 sources?: Sheets.Schema.GridRange[] | undefined;
@@ -37378,6 +38014,26 @@ declare namespace GoogleAppsScript {
                 titleTextPosition?: Sheets.Schema.TextPosition | undefined;
                 treemapChart?: Sheets.Schema.TreemapChartSpec | undefined;
                 waterfallChart?: Sheets.Schema.WaterfallChartSpec | undefined;
+                /**
+                 * The background color of the entire chart. Not applicable to Org charts. If background_color is also set, this field takes precedence.
+                 */
+                backgroundColorStyle?: ColorStyle;
+                /**
+                 * If present, the field contains data source chart specific properties.
+                 */
+                dataSourceChartProperties?: DataSourceChartProperties;
+                /**
+                 * The filters applied to the source data of the chart. Only supported for data source charts.
+                 */
+                filterSpecs?: FilterSpec[];
+                /**
+                 * A scorecard chart specification.
+                 */
+                scorecardChart?: ScorecardChartSpec;
+                /**
+                 * The order to sort the chart data by. Only a single sort spec is supported. Only supported for data source charts.
+                 */
+                sortSpecs?: SortSpec[];
             }
             interface ClearBasicFilterRequest {
                 sheetId?: number | undefined;
@@ -37399,6 +38055,10 @@ declare namespace GoogleAppsScript {
             interface ConditionValue {
                 relativeDate?: string | undefined;
                 userEnteredValue?: string | undefined;
+                /**
+                 * Optional. The dropdown styling to use for the value. Supported for data validation ONE_OF_LIST condition.
+                 */
+                dropdownStyle?: DropdownStyle;
             }
             interface ConditionalFormatRule {
                 booleanRule?: Sheets.Schema.BooleanRule | undefined;
@@ -37440,6 +38100,13 @@ declare namespace GoogleAppsScript {
                 inputMessage?: string | undefined;
                 showCustomUi?: boolean | undefined;
                 strict?: boolean | undefined;
+                /**
+                 * Optional. The custom UI mode to use for dropdowns. Will only be used if show_custom_ui is true.
+                 * - `CUSTOM_UI_MODE_UNSPECIFIED`: By default will render as dropdown arrows.
+                 * - `ARROW`: Arrow dropdown.
+                 * - `CHIP`: Chip dropdown.
+                 */
+                customUiMode?: "ARROW" | "CHIP" | "CUSTOM_UI_MODE_UNSPECIFIED";
             }
             interface DateTimeRule {
                 type?: string | undefined;
@@ -37523,6 +38190,11 @@ declare namespace GoogleAppsScript {
                 hiddenByFilter?: boolean | undefined;
                 hiddenByUser?: boolean | undefined;
                 pixelSize?: number | undefined;
+                /**
+                 * Output only. If set, this is a column in a data source sheet.
+                 * Output only (read-only).
+                 */
+                dataSourceColumnReference?: DataSourceColumnReference;
             }
             interface DimensionRange {
                 dimension?: string | undefined;
@@ -37554,6 +38226,10 @@ declare namespace GoogleAppsScript {
                 chartId?: number | undefined;
                 position?: Sheets.Schema.EmbeddedObjectPosition | undefined;
                 spec?: Sheets.Schema.ChartSpec | undefined;
+                /**
+                 * The border of the chart.
+                 */
+                border?: EmbeddedObjectBorder;
             }
             interface EmbeddedObjectPosition {
                 newSheet?: boolean | undefined;
@@ -37576,6 +38252,16 @@ declare namespace GoogleAppsScript {
                 hiddenValues?: string[] | undefined;
                 visibleBackgroundColorStyle?: Sheets.Schema.ColorStyle | undefined;
                 visibleForegroundColorStyle?: Sheets.Schema.ColorStyle | undefined;
+                /**
+                 * The background fill color to filter by; only cells with this fill color are shown. Mutually exclusive with visible_foreground_color. Deprecated: Use visible_background_color_style.
+                 * @deprecated
+                 */
+                visibleBackgroundColor?: Color;
+                /**
+                 * The foreground color to filter by; only cells with this foreground color are shown. Mutually exclusive with visible_background_color. Deprecated: Use visible_foreground_color_style.
+                 * @deprecated
+                 */
+                visibleForegroundColor?: Color;
             }
             interface FilterView {
                 criteria?: object | undefined;
@@ -37585,6 +38271,10 @@ declare namespace GoogleAppsScript {
                 sortSpecs?: Sheets.Schema.SortSpec[] | undefined;
                 tableId?: string | undefined;
                 title?: string | undefined;
+                /**
+                 * The filter criteria for showing or hiding values per column. Both criteria and filter_specs are populated in responses. If both fields are specified in an update request, this field takes precedence.
+                 */
+                filterSpecs?: FilterSpec[];
             }
             interface FindReplaceRequest {
                 allSheets?: boolean | undefined;
@@ -37608,6 +38298,14 @@ declare namespace GoogleAppsScript {
                 dataFilters?: Sheets.Schema.DataFilter[] | undefined;
                 excludeTablesInBandedRanges?: boolean | undefined;
                 includeGridData?: boolean | undefined;
+                /**
+                 * The comments view mode to apply to the spreadsheet. This allows viewing the spreadsheet with comments omitted or included. If one is not specified, COMMENTS_VIEW_MODE_OMITTED is used.
+                 * - `COMMENTS_VIEW_MODE_UNSPECIFIED`: The CommentsViewMode is unspecified; COMMENTS_VIEW_MODE_OMITTED is applied.
+                 * - `COMMENTS_VIEW_MODE_DEFAULT_FOR_CURRENT_ACCESS`: The CommentsViewMode applied to the returned spreadsheet depends on the user's current access level. If the user only has view access, COMMENTS_VIEW_MODE_OMITTED is applied. Otherwise, COMMENTS_VIEW_MODE_INCLUDED is applied.
+                 * - `COMMENTS_VIEW_MODE_OMITTED`: The returned spreadsheet has comments omitted.
+                 * - `COMMENTS_VIEW_MODE_INCLUDED`: The returned spreadsheet has comments included. Requests to retrieve a spreadsheet using this mode will return a 403 error if the user does not have permission to view comments.
+                 */
+                commentsViewMode?: "COMMENTS_VIEW_MODE_DEFAULT_FOR_CURRENT_ACCESS" | "COMMENTS_VIEW_MODE_INCLUDED" | "COMMENTS_VIEW_MODE_OMITTED" | "COMMENTS_VIEW_MODE_UNSPECIFIED";
             }
             interface GradientRule {
                 maxpoint?: Sheets.Schema.InterpolationPoint | undefined;
@@ -37657,6 +38355,10 @@ declare namespace GoogleAppsScript {
             interface HistogramSeries {
                 barColor?: Sheets.Schema.Color | undefined;
                 data?: Sheets.Schema.ChartData | undefined;
+                /**
+                 * The color of the column representing this series in each bucket. This field is optional. If bar_color is also set, this field takes precedence.
+                 */
+                barColorStyle?: ColorStyle;
             }
             interface InsertDimensionRequest {
                 inheritFromBefore?: boolean | undefined;
@@ -37720,6 +38422,14 @@ declare namespace GoogleAppsScript {
                 parentLabels?: Sheets.Schema.ChartData | undefined;
                 selectedNodeColor?: Sheets.Schema.Color | undefined;
                 tooltips?: Sheets.Schema.ChartData | undefined;
+                /**
+                 * The color of the org chart nodes. If node_color is also set, this field takes precedence.
+                 */
+                nodeColorStyle?: ColorStyle;
+                /**
+                 * The color of the selected org chart nodes. If selected_node_color is also set, this field takes precedence.
+                 */
+                selectedNodeColorStyle?: ColorStyle;
             }
             interface OverlayPosition {
                 anchorCell?: Sheets.Schema.GridCoordinate | undefined;
@@ -37750,6 +38460,14 @@ declare namespace GoogleAppsScript {
             }
             interface PivotFilterCriteria {
                 visibleValues?: string[] | undefined;
+                /**
+                 * A condition that must be true for values to be shown. (`visibleValues` does not override this -- even if a value is listed there, it is still hidden if it does not meet the condition.) Condition values that refer to ranges in A1-notation are evaluated relative to the pivot table sheet. References are treated absolutely, so are not filled down the pivot table. For example, a condition value of `=A1` on "Pivot Table 1" is treated as `'Pivot Table 1'!$A$1`. The source data of the pivot table can be referenced by column header name. For example, if the source data has columns named "Revenue" and "Cost" and a condition is applied to the "Revenue" column with type `NUMBER_GREATER` and value `=Cost`, then only columns where "Revenue" > "Cost" are included.
+                 */
+                condition?: BooleanCondition;
+                /**
+                 * Whether values are visible by default. If true, the visible_values are ignored, all values that meet condition (if specified) are shown. If false, values that are both in visible_values and meet condition are shown.
+                 */
+                visibleByDefault?: boolean;
             }
             interface PivotGroup {
                 groupRule?: Sheets.Schema.PivotGroupRule | undefined;
@@ -37760,6 +38478,14 @@ declare namespace GoogleAppsScript {
                 sourceColumnOffset?: number | undefined;
                 valueBucket?: Sheets.Schema.PivotGroupSortValueBucket | undefined;
                 valueMetadata?: Sheets.Schema.PivotGroupValueMetadata[] | undefined;
+                /**
+                 * The reference to the data source column this grouping is based on.
+                 */
+                dataSourceColumnReference?: DataSourceColumnReference;
+                /**
+                 * The count limit on rows or columns to apply to this pivot group.
+                 */
+                groupLimit?: PivotGroupLimit;
             }
             interface PivotGroupRule {
                 dateTimeRule?: Sheets.Schema.DateTimeRule | undefined;
@@ -37781,6 +38507,19 @@ declare namespace GoogleAppsScript {
                 source?: Sheets.Schema.GridRange | undefined;
                 valueLayout?: string | undefined;
                 values?: Sheets.Schema.PivotValue[] | undefined;
+                /**
+                 * Output only. The data execution status for data source pivot tables.
+                 * Output only (read-only).
+                 */
+                dataExecutionStatus?: DataExecutionStatus;
+                /**
+                 * The ID of the data source the pivot table is reading data from.
+                 */
+                dataSourceId?: string;
+                /**
+                 * The filters applied to the source columns before aggregating data for the pivot table. Both criteria and filter_specs are populated in responses. If both fields are specified in an update request, this field takes precedence.
+                 */
+                filterSpecs?: PivotFilterSpec[];
             }
             interface PivotValue {
                 calculatedDisplayType?: string | undefined;
@@ -37788,6 +38527,10 @@ declare namespace GoogleAppsScript {
                 name?: string | undefined;
                 sourceColumnOffset?: number | undefined;
                 summarizeFunction?: string | undefined;
+                /**
+                 * The reference to the data source column that this value reads from.
+                 */
+                dataSourceColumnReference?: DataSourceColumnReference;
             }
             interface ProtectedRange {
                 description?: string | undefined;
@@ -37868,6 +38611,66 @@ declare namespace GoogleAppsScript {
                 updateSheetProperties?: Sheets.Schema.UpdateSheetPropertiesRequest | undefined;
                 updateSpreadsheetProperties?: Sheets.Schema.UpdateSpreadsheetPropertiesRequest | undefined;
                 updateTable?: Sheets.Schema.UpdateTableRequest | undefined;
+                /**
+                 * Adds a reply to a CommentThread.
+                 */
+                addCommentReply?: AddCommentReplyRequest;
+                /**
+                 * Adds a data source.
+                 */
+                addDataSource?: AddDataSourceRequest;
+                /**
+                 * Adds a slicer.
+                 */
+                addSlicer?: AddSlicerRequest;
+                /**
+                 * Cancels refreshes of one or multiple data sources and associated dbobjects.
+                 */
+                cancelDataSourceRefresh?: CancelDataSourceRefreshRequest;
+                /**
+                 * Deletes a CommentThread.
+                 */
+                deleteComment?: DeleteCommentRequest;
+                /**
+                 * Deletes a reply Post from a CommentThread
+                 */
+                deleteCommentReply?: DeleteCommentReplyRequest;
+                /**
+                 * Deletes a data source.
+                 */
+                deleteDataSource?: DeleteDataSourceRequest;
+                /**
+                 * Removes rows containing duplicate values in specified columns of a cell range.
+                 */
+                deleteDuplicates?: DeleteDuplicatesRequest;
+                /**
+                 * Inserts a CommentThread into the spreadsheet.
+                 */
+                insertComment?: InsertCommentRequest;
+                /**
+                 * Refreshes one or multiple data sources and associated dbobjects.
+                 */
+                refreshDataSource?: RefreshDataSourceRequest;
+                /**
+                 * Trims cells of whitespace (such as spaces, tabs, or new lines).
+                 */
+                trimWhitespace?: TrimWhitespaceRequest;
+                /**
+                 * Updates an existing post (head post or reply) of a CommentThread.
+                 */
+                updateCommentPost?: UpdateCommentPostRequest;
+                /**
+                 * Updates a data source.
+                 */
+                updateDataSource?: UpdateDataSourceRequest;
+                /**
+                 * Updates an embedded object's border.
+                 */
+                updateEmbeddedObjectBorder?: UpdateEmbeddedObjectBorderRequest;
+                /**
+                 * Updates a slicer's specifications.
+                 */
+                updateSlicerSpec?: UpdateSlicerSpecRequest;
             }
             interface Response {
                 addBanding?: Sheets.Schema.AddBandingResponse | undefined;
@@ -37888,6 +38691,42 @@ declare namespace GoogleAppsScript {
                 updateConditionalFormatRule?: Sheets.Schema.UpdateConditionalFormatRuleResponse | undefined;
                 updateDeveloperMetadata?: Sheets.Schema.UpdateDeveloperMetadataResponse | undefined;
                 updateEmbeddedObjectPosition?: Sheets.Schema.UpdateEmbeddedObjectPositionResponse | undefined;
+                /**
+                 * The result of creating a reply.
+                 */
+                addCommentReply?: AddCommentReplyResponse;
+                /**
+                 * A reply from adding a data source.
+                 */
+                addDataSource?: AddDataSourceResponse;
+                /**
+                 * A reply from adding a slicer.
+                 */
+                addSlicer?: AddSlicerResponse;
+                /**
+                 * A reply from cancelling data source object refreshes.
+                 */
+                cancelDataSourceRefresh?: CancelDataSourceRefreshResponse;
+                /**
+                 * A reply from removing rows containing duplicate values.
+                 */
+                deleteDuplicates?: DeleteDuplicatesResponse;
+                /**
+                 * The result of creating a comment.
+                 */
+                insertComment?: InsertCommentResponse;
+                /**
+                 * A reply from refreshing data source objects.
+                 */
+                refreshDataSource?: RefreshDataSourceResponse;
+                /**
+                 * A reply from trimming whitespace.
+                 */
+                trimWhitespace?: TrimWhitespaceResponse;
+                /**
+                 * A reply from updating a data source.
+                 */
+                updateDataSource?: UpdateDataSourceResponse;
             }
             interface RowData {
                 values?: Sheets.Schema.CellData[] | undefined;
@@ -37904,6 +38743,10 @@ declare namespace GoogleAppsScript {
             interface SetDataValidationRequest {
                 range?: Sheets.Schema.GridRange | undefined;
                 rule?: Sheets.Schema.DataValidationRule | undefined;
+                /**
+                 * Optional. If true, the data validation rule will be applied to the filtered rows as well.
+                 */
+                filteredRowsIncluded?: boolean;
             }
             interface Sheet {
                 bandedRanges?: Sheets.Schema.BandedRange[] | undefined;
@@ -37919,6 +38762,22 @@ declare namespace GoogleAppsScript {
                 protectedRanges?: Sheets.Schema.ProtectedRange[] | undefined;
                 rowGroups?: Sheets.Schema.DimensionGroup[] | undefined;
                 tables?: Sheets.Schema.Table[] | undefined;
+                /**
+                 * The comment anchors on this sheet.
+                 */
+                commentAnchors?: CommentAnchor[];
+                /**
+                 * The drawings on this sheet. This field is read-only.
+                 */
+                drawings?: Drawing[];
+                /**
+                 * The embedded images on this sheet. This field is read-only.
+                 */
+                embeddedImages?: EmbeddedImage[];
+                /**
+                 * The slicers on this sheet.
+                 */
+                slicers?: Slicer[];
             }
             interface SheetProperties {
                 gridProperties?: Sheets.Schema.GridProperties | undefined;
@@ -37931,6 +38790,11 @@ declare namespace GoogleAppsScript {
                 tabColor?: Sheets.Schema.Color | undefined;
                 tabColorStyle?: Sheets.Schema.ColorStyle | undefined;
                 title?: string | undefined;
+                /**
+                 * Output only. If present, the field contains DATA_SOURCE sheet specific properties.
+                 * Output only (read-only).
+                 */
+                dataSourceSheetProperties?: DataSourceSheetProperties;
             }
             interface SortRangeRequest {
                 range?: Sheets.Schema.GridRange | undefined;
@@ -37941,6 +38805,20 @@ declare namespace GoogleAppsScript {
                 sortOrder?: string | undefined;
                 foregroundColorStyle?: Sheets.Schema.ColorStyle | undefined;
                 backgroundColorStyle?: Sheets.Schema.ColorStyle | undefined;
+                /**
+                 * The background fill color to sort by; cells with this fill color are sorted to the top. Mutually exclusive with foreground_color. Deprecated: Use background_color_style.
+                 * @deprecated
+                 */
+                backgroundColor?: Color;
+                /**
+                 * Reference to a data source column.
+                 */
+                dataSourceColumnReference?: DataSourceColumnReference;
+                /**
+                 * The foreground color to sort by; cells with this foreground color are sorted to the top. Mutually exclusive with background_color. Deprecated: Use foreground_color_style.
+                 * @deprecated
+                 */
+                foregroundColor?: Color;
             }
             interface SourceAndDestination {
                 dimension?: string | undefined;
@@ -37954,6 +38832,27 @@ declare namespace GoogleAppsScript {
                 sheets?: Sheets.Schema.Sheet[] | undefined;
                 spreadsheetId?: string | undefined;
                 spreadsheetUrl?: string | undefined;
+                /**
+                 * The comment threads associated with the spreadsheet.
+                 */
+                comments?: CommentThread[];
+                /**
+                 * Output only. The comments view mode applied to the spreadsheet.
+                 * - `COMMENTS_VIEW_MODE_UNSPECIFIED`: The CommentsViewMode is unspecified; COMMENTS_VIEW_MODE_OMITTED is applied.
+                 * - `COMMENTS_VIEW_MODE_DEFAULT_FOR_CURRENT_ACCESS`: The CommentsViewMode applied to the returned spreadsheet depends on the user's current access level. If the user only has view access, COMMENTS_VIEW_MODE_OMITTED is applied. Otherwise, COMMENTS_VIEW_MODE_INCLUDED is applied.
+                 * - `COMMENTS_VIEW_MODE_OMITTED`: The returned spreadsheet has comments omitted.
+                 * - `COMMENTS_VIEW_MODE_INCLUDED`: The returned spreadsheet has comments included. Requests to retrieve a spreadsheet using this mode will return a 403 error if the user does not have permission to view comments.
+                 */
+                commentsViewMode?: "COMMENTS_VIEW_MODE_DEFAULT_FOR_CURRENT_ACCESS" | "COMMENTS_VIEW_MODE_INCLUDED" | "COMMENTS_VIEW_MODE_OMITTED" | "COMMENTS_VIEW_MODE_UNSPECIFIED";
+                /**
+                 * Output only. A list of data source refresh schedules.
+                 * Output only (read-only).
+                 */
+                dataSourceSchedules?: DataSourceRefreshSchedule[];
+                /**
+                 * A list of external data sources connected with the spreadsheet.
+                 */
+                dataSources?: DataSource[];
             }
             interface SpreadsheetProperties {
                 autoRecalc?: string | undefined;
@@ -37962,6 +38861,14 @@ declare namespace GoogleAppsScript {
                 locale?: string | undefined;
                 timeZone?: string | undefined;
                 title?: string | undefined;
+                /**
+                 * Whether to allow external URL access for image and import functions. Read only when true. When false, you can set to true. This value will be bypassed and always return true if the admin has enabled the [allowlisting feature](https://support.google.com/a?p=url_allowlist).
+                 */
+                importFunctionsExternalUrlAccessAllowed?: boolean;
+                /**
+                 * Theme applied to the spreadsheet.
+                 */
+                spreadsheetTheme?: SpreadsheetTheme;
             }
             interface Table {
                 columnProperties?: Sheets.Schema.TableColumnProperties[] | undefined;
@@ -38021,6 +38928,22 @@ declare namespace GoogleAppsScript {
                 midValueColor?: Sheets.Schema.Color | undefined;
                 minValueColor?: Sheets.Schema.Color | undefined;
                 noDataColor?: Sheets.Schema.Color | undefined;
+                /**
+                 * The background color for cells with a color value greater than or equal to maxValue. Defaults to #109618 if not specified. If max_value_color is also set, this field takes precedence.
+                 */
+                maxValueColorStyle?: ColorStyle;
+                /**
+                 * The background color for cells with a color value at the midpoint between minValue and maxValue. Defaults to #efe6dc if not specified. If mid_value_color is also set, this field takes precedence.
+                 */
+                midValueColorStyle?: ColorStyle;
+                /**
+                 * The background color for cells with a color value less than or equal to minValue. Defaults to #dc3912 if not specified. If min_value_color is also set, this field takes precedence.
+                 */
+                minValueColorStyle?: ColorStyle;
+                /**
+                 * The background color for cells that have no color data associated with them. Defaults to #000000 if not specified. If no_data_color is also set, this field takes precedence.
+                 */
+                noDataColorStyle?: ColorStyle;
             }
             interface TreemapChartSpec {
                 colorData?: Sheets.Schema.ChartData | undefined;
@@ -38035,6 +38958,10 @@ declare namespace GoogleAppsScript {
                 parentLabels?: Sheets.Schema.ChartData | undefined;
                 sizeData?: Sheets.Schema.ChartData | undefined;
                 textFormat?: Sheets.Schema.TextFormat | undefined;
+                /**
+                 * The background color for header cells. If header_color is also set, this field takes precedence.
+                 */
+                headerColorStyle?: ColorStyle;
             }
             interface UnmergeCellsRequest {
                 range?: Sheets.Schema.GridRange | undefined;
@@ -38090,6 +39017,10 @@ declare namespace GoogleAppsScript {
                 fields?: string | undefined;
                 properties?: Sheets.Schema.DimensionProperties | undefined;
                 range?: Sheets.Schema.DimensionRange | undefined;
+                /**
+                 * The columns on a data source sheet to update.
+                 */
+                dataSourceSheetRange?: DataSourceSheetDimensionRange;
             }
             interface UpdateEmbeddedObjectPositionRequest {
                 fields?: string | undefined;
@@ -38147,6 +39078,10 @@ declare namespace GoogleAppsScript {
             interface WaterfallChartColumnStyle {
                 color?: Sheets.Schema.Color | undefined;
                 label?: string | undefined;
+                /**
+                 * The color of the column. If color is also set, this field takes precedence.
+                 */
+                colorStyle?: ColorStyle;
             }
             interface WaterfallChartCustomSubtotal {
                 dataIsSubtotal?: boolean | undefined;
@@ -38164,6 +39099,10 @@ declare namespace GoogleAppsScript {
                 negativeColumnsStyle?: Sheets.Schema.WaterfallChartColumnStyle | undefined;
                 positiveColumnsStyle?: Sheets.Schema.WaterfallChartColumnStyle | undefined;
                 subtotalColumnsStyle?: Sheets.Schema.WaterfallChartColumnStyle | undefined;
+                /**
+                 * Information about the data labels for this series.
+                 */
+                dataLabel?: DataLabel;
             }
             interface WaterfallChartSpec {
                 connectorLineStyle?: Sheets.Schema.LineStyle | undefined;
@@ -38172,6 +39111,1450 @@ declare namespace GoogleAppsScript {
                 hideConnectorLines?: boolean | undefined;
                 series?: Sheets.Schema.WaterfallChartSeries[] | undefined;
                 stackedType?: string | undefined;
+                /**
+                 * Controls whether to display additional data labels on stacked charts which sum the total value of all stacked values at each value along the domain axis. stacked_type must be STACKED and neither CUSTOM nor placement can be set on the total_data_label.
+                 */
+                totalDataLabel?: DataLabel;
+            }
+            /**
+             * Updates a slicer's specifications. (This does not move or resize a slicer. To move or resize a slicer use UpdateEmbeddedObjectPositionRequest.
+             */
+            interface UpdateSlicerSpecRequest {
+                /**
+                 * The fields that should be updated. At least one field must be specified. The root `SlicerSpec` is implied and should not be specified. A single "*"` can be used as short-hand for listing every field.
+                 * Format: google-fieldmask
+                 */
+                fields?: string;
+                /**
+                 * The id of the slicer to update.
+                 * Format: int32
+                 */
+                slicerId?: number;
+                /**
+                 * The specification to apply to the slicer.
+                 */
+                spec?: SlicerSpec;
+            }
+            /**
+             * Updates an embedded object's border property.
+             */
+            interface UpdateEmbeddedObjectBorderRequest {
+                /**
+                 * The border that applies to the embedded object.
+                 */
+                border?: EmbeddedObjectBorder;
+                /**
+                 * The fields that should be updated. At least one field must be specified. The root `border` is implied and should not be specified. A single `"*"` can be used as short-hand for listing every field.
+                 * Format: google-fieldmask
+                 */
+                fields?: string;
+                /**
+                 * The ID of the embedded object to update.
+                 * Format: int32
+                 */
+                objectId?: number;
+            }
+            /**
+             * The response from updating data source.
+             */
+            interface UpdateDataSourceResponse {
+                /**
+                 * The data execution status.
+                 */
+                dataExecutionStatus?: DataExecutionStatus;
+                /**
+                 * The updated data source.
+                 */
+                dataSource?: DataSource;
+            }
+            /**
+             * Updates a data source. After the data source is updated successfully, an execution is triggered to refresh the associated DATA_SOURCE sheet to read data from the updated data source. The request requires an additional `bigquery.readonly` OAuth scope if you are updating a BigQuery data source.
+             */
+            interface UpdateDataSourceRequest {
+                /**
+                 * The data source to update.
+                 */
+                dataSource?: DataSource;
+                /**
+                 * The fields that should be updated. At least one field must be specified. The root `dataSource` is implied and should not be specified. A single `"*"` can be used as short-hand for listing every field.
+                 * Format: google-fieldmask
+                 */
+                fields?: string;
+            }
+            /**
+             * Updates a Post in a CommentThread. Returns a 400 bad request error if: - The requesting user is not the author of the post.
+             */
+            interface UpdateCommentPostRequest {
+                /**
+                 * The ID of the CommentThread which the post belongs to.
+                 */
+                commentId?: string;
+                /**
+                 * The new text of the comment, as plain text. This text content will be handled similarly to comments created in the Sheets editor. It will have similar behaviors for formatting, notifications, etc. This field cannot be empty, and must not exceed 2048 UTF-8 code units.
+                 */
+                content?: string;
+                /**
+                 * The ID of the post being updated.
+                 */
+                postId?: string;
+            }
+            /**
+             * The result of trimming whitespace in cells.
+             */
+            interface TrimWhitespaceResponse {
+                /**
+                 * The number of cells that were trimmed of whitespace.
+                 * Format: int32
+                 */
+                cellsChangedCount?: number;
+            }
+            /**
+             * Trims the whitespace (such as spaces, tabs, or new lines) in every cell in the specified range. This request removes all whitespace from the start and end of each cell's text, and reduces any subsequence of remaining whitespace characters to a single space. If the resulting trimmed text starts with a '+' or '=' character, the text remains as a string value and isn't interpreted as a formula.
+             */
+            interface TrimWhitespaceRequest {
+                /**
+                 * The range whose cells to trim.
+                 */
+                range?: GridRange;
+            }
+            /**
+             * Represents a time of day. The date and time zone are either not significant or are specified elsewhere. An API may choose to allow leap seconds. Related types are google.type.Date and `google.protobuf.Timestamp`.
+             */
+            interface TimeOfDay {
+                /**
+                 * Hours of a day in 24 hour format. Must be greater than or equal to 0 and typically must be less than or equal to 23. An API may choose to allow the value "24:00:00" for scenarios like business closing time.
+                 * Format: int32
+                 */
+                hours?: number;
+                /**
+                 * Minutes of an hour. Must be greater than or equal to 0 and less than or equal to 59.
+                 * Format: int32
+                 */
+                minutes?: number;
+                /**
+                 * Fractions of seconds, in nanoseconds. Must be greater than or equal to 0 and less than or equal to 999,999,999.
+                 * Format: int32
+                 */
+                nanos?: number;
+                /**
+                 * Seconds of a minute. Must be greater than or equal to 0 and typically must be less than or equal to 59. An API may allow the value 60 if it allows leap-seconds.
+                 * Format: int32
+                 */
+                seconds?: number;
+            }
+            /**
+             * A pair mapping a spreadsheet theme color type to the concrete color it represents.
+             */
+            interface ThemeColorPair {
+                /**
+                 * The concrete color corresponding to the theme color type.
+                 */
+                color?: ColorStyle;
+                /**
+                 * The type of the spreadsheet theme color.
+                 * - `THEME_COLOR_TYPE_UNSPECIFIED`: Unspecified theme color
+                 * - `TEXT`: Represents the primary text color
+                 * - `BACKGROUND`: Represents the primary background color
+                 * - `ACCENT1`: Represents the first accent color
+                 * - `ACCENT2`: Represents the second accent color
+                 * - `ACCENT3`: Represents the third accent color
+                 * - `ACCENT4`: Represents the fourth accent color
+                 * - `ACCENT5`: Represents the fifth accent color
+                 * - `ACCENT6`: Represents the sixth accent color
+                 * - `LINK`: Represents the color to use for hyperlinks
+                 */
+                colorType?: "ACCENT1" | "ACCENT2" | "ACCENT3" | "ACCENT4" | "ACCENT5" | "ACCENT6" | "BACKGROUND" | "LINK" | "TEXT" | "THEME_COLOR_TYPE_UNSPECIFIED";
+            }
+            /**
+             * Represents spreadsheet theme
+             */
+            interface SpreadsheetTheme {
+                /**
+                 * Name of the primary font family.
+                 */
+                primaryFontFamily?: string;
+                /**
+                 * The spreadsheet theme color pairs. To update you must provide all theme color pairs.
+                 */
+                themeColors?: ThemeColorPair[];
+            }
+            /**
+             * The specifications of a slicer.
+             */
+            interface SlicerSpec {
+                /**
+                 * True if the filter should apply to pivot tables. If not set, default to `True`.
+                 */
+                applyToPivotTables?: boolean;
+                /**
+                 * The background color of the slicer. Deprecated: Use background_color_style.
+                 * @deprecated
+                 */
+                backgroundColor?: Color;
+                /**
+                 * The background color of the slicer. If background_color is also set, this field takes precedence.
+                 */
+                backgroundColorStyle?: ColorStyle;
+                /**
+                 * The zero-based column index in the data table on which the filter is applied to.
+                 * Format: int32
+                 */
+                columnIndex?: number;
+                /**
+                 * The data range of the slicer.
+                 */
+                dataRange?: GridRange;
+                /**
+                 * The filtering criteria of the slicer.
+                 */
+                filterCriteria?: FilterCriteria;
+                /**
+                 * The horizontal alignment of title in the slicer. If unspecified, defaults to `LEFT`
+                 * - `HORIZONTAL_ALIGN_UNSPECIFIED`: The horizontal alignment is not specified. Do not use this.
+                 * - `LEFT`: The text is explicitly aligned to the left of the cell.
+                 * - `CENTER`: The text is explicitly aligned to the center of the cell.
+                 * - `RIGHT`: The text is explicitly aligned to the right of the cell.
+                 */
+                horizontalAlignment?: "CENTER" | "HORIZONTAL_ALIGN_UNSPECIFIED" | "LEFT" | "RIGHT";
+                /**
+                 * The text format of title in the slicer. The link field is not supported.
+                 */
+                textFormat?: TextFormat;
+                /**
+                 * The title of the slicer.
+                 */
+                title?: string;
+            }
+            /**
+             * A slicer in a sheet.
+             */
+            interface Slicer {
+                /**
+                 * The position of the slicer. Note that slicer can be positioned only on existing sheet. Also, width and height of slicer can be automatically adjusted to keep it within permitted limits.
+                 */
+                position?: EmbeddedObjectPosition;
+                /**
+                 * The ID of the slicer.
+                 * Format: int32
+                 */
+                slicerId?: number;
+                /**
+                 * The specification of the slicer.
+                 */
+                spec?: SlicerSpec;
+            }
+            /**
+             * A scorecard chart. Scorecard charts are used to highlight key performance indicators, known as KPIs, on the spreadsheet. A scorecard chart can represent things like total sales, average cost, or a top selling item. You can specify a single data value, or aggregate over a range of data. Percentage or absolute difference from a baseline value can be highlighted, like changes over time.
+             */
+            interface ScorecardChartSpec {
+                /**
+                 * The aggregation type for key and baseline chart data in scorecard chart. This field is not supported for data source charts. Use the ChartData.aggregateType field of the key_value_data or baseline_value_data instead for data source charts. This field is optional.
+                 * - `CHART_AGGREGATE_TYPE_UNSPECIFIED`: Default value, do not use.
+                 * - `AVERAGE`: Average aggregate function.
+                 * - `COUNT`: Count aggregate function.
+                 * - `MAX`: Maximum aggregate function.
+                 * - `MEDIAN`: Median aggregate function.
+                 * - `MIN`: Minimum aggregate function.
+                 * - `SUM`: Sum aggregate function.
+                 */
+                aggregateType?: "AVERAGE" | "CHART_AGGREGATE_TYPE_UNSPECIFIED" | "COUNT" | "MAX" | "MEDIAN" | "MIN" | "SUM";
+                /**
+                 * The data for scorecard baseline value. This field is optional.
+                 */
+                baselineValueData?: ChartData;
+                /**
+                 * Formatting options for baseline value. This field is needed only if baseline_value_data is specified.
+                 */
+                baselineValueFormat?: BaselineValueFormat;
+                /**
+                 * Custom formatting options for numeric key/baseline values in scorecard chart. This field is used only when number_format_source is set to CUSTOM. This field is optional.
+                 */
+                customFormatOptions?: ChartCustomNumberFormatOptions;
+                /**
+                 * The data for scorecard key value.
+                 */
+                keyValueData?: ChartData;
+                /**
+                 * Formatting options for key value.
+                 */
+                keyValueFormat?: KeyValueFormat;
+                /**
+                 * The number format source used in the scorecard chart. This field is optional.
+                 * - `CHART_NUMBER_FORMAT_SOURCE_UNDEFINED`: Default value, do not use.
+                 * - `FROM_DATA`: Inherit number formatting from data.
+                 * - `CUSTOM`: Apply custom formatting as specified by ChartCustomNumberFormatOptions.
+                 */
+                numberFormatSource?: "CHART_NUMBER_FORMAT_SOURCE_UNDEFINED" | "CUSTOM" | "FROM_DATA";
+                /**
+                 * Value to scale scorecard key and baseline value. For example, a factor of 10 can be used to divide all values in the chart by 10. This field is optional.
+                 * Format: double
+                 */
+                scaleFactor?: number;
+            }
+            /**
+             * Properties of a link to a Google resource (such as a file in Drive, a YouTube video, a Maps address, or a Calendar event). Only Drive files can be written as chips. All other rich link types are read only. URIs cannot exceed 2000 bytes when writing. NOTE: Writing Drive file chips requires at least one of the `drive.file`, `drive.readonly`, or `drive` OAuth scopes.
+             */
+            interface RichLinkProperties {
+                /**
+                 * Output only. The [MIME type](https://developers.google.com/drive/api/v3/mime-types) of the link, if there's one (for example, when it's a file in Drive).
+                 * Output only (read-only).
+                 */
+                mimeType?: string;
+                /**
+                 * Required. The URI to the link. This is always present.
+                 */
+                uri?: string;
+            }
+            /**
+             * The response from refreshing one or multiple data source objects.
+             */
+            interface RefreshDataSourceResponse {
+                /**
+                 * All the refresh status for the data source object references specified in the request. If is_all is specified, the field contains only those in failure status.
+                 */
+                statuses?: RefreshDataSourceObjectExecutionStatus[];
+            }
+            /**
+             * Refreshes one or multiple data source objects in the spreadsheet by the specified references. The request requires an additional `bigquery.readonly` OAuth scope if you are refreshing a BigQuery data source. If there are multiple refresh requests referencing the same data source objects in one batch, only the last refresh request is processed, and all those requests will have the same response accordingly.
+             */
+            interface RefreshDataSourceRequest {
+                /**
+                 * Reference to a DataSource. If specified, refreshes all associated data source objects for the data source.
+                 */
+                dataSourceId?: string;
+                /**
+                 * Refreshes the data source objects regardless of the current state. If not set and a referenced data source object was in error state, the refresh will fail immediately.
+                 */
+                force?: boolean;
+                /**
+                 * Refreshes all existing data source objects in the spreadsheet.
+                 */
+                isAll?: boolean;
+                /**
+                 * References to data source objects to refresh.
+                 */
+                references?: DataSourceObjectReferences;
+            }
+            /**
+             * The execution status of refreshing one data source object.
+             */
+            interface RefreshDataSourceObjectExecutionStatus {
+                /**
+                 * The data execution status.
+                 */
+                dataExecutionStatus?: DataExecutionStatus;
+                /**
+                 * Reference to a data source object being refreshed.
+                 */
+                reference?: DataSourceObjectReference;
+            }
+            /**
+             * The status of a refresh cancellation. You can send a cancel request to explicitly cancel one or multiple data source object refreshes.
+             */
+            interface RefreshCancellationStatus {
+                /**
+                 * The error code.
+                 * - `REFRESH_CANCELLATION_ERROR_CODE_UNSPECIFIED`: Default value, do not use.
+                 * - `EXECUTION_NOT_FOUND`: Execution to be cancelled not found in the query engine or in Sheets.
+                 * - `CANCEL_PERMISSION_DENIED`: The user does not have permission to cancel the query.
+                 * - `QUERY_EXECUTION_COMPLETED`: The query execution has already completed and thus could not be cancelled.
+                 * - `CONCURRENT_CANCELLATION`: There is already another cancellation in process.
+                 * - `CANCEL_OTHER_ERROR`: All other errors.
+                 */
+                errorCode?: "CANCEL_OTHER_ERROR" | "CANCEL_PERMISSION_DENIED" | "CONCURRENT_CANCELLATION" | "EXECUTION_NOT_FOUND" | "QUERY_EXECUTION_COMPLETED" | "REFRESH_CANCELLATION_ERROR_CODE_UNSPECIFIED";
+                /**
+                 * The state of a call to cancel a refresh in Sheets.
+                 * - `REFRESH_CANCELLATION_STATE_UNSPECIFIED`: Default value, do not use.
+                 * - `CANCEL_SUCCEEDED`: The API call to Sheets to cancel a refresh has succeeded. This does not mean that the cancel happened successfully, but that the call has been made successfully.
+                 * - `CANCEL_FAILED`: The API call to Sheets to cancel a refresh has failed.
+                 */
+                state?: "CANCEL_FAILED" | "CANCEL_SUCCEEDED" | "REFRESH_CANCELLATION_STATE_UNSPECIFIED";
+            }
+            /**
+             * Represents a user who authored a comment post.
+             */
+            interface PostAuthor {
+                /**
+                 * Whether the user is anonymous.
+                 */
+                anonymous?: boolean;
+                /**
+                 * The display name of the user. May be absent if the author is anonymous.
+                 */
+                displayName?: string;
+                /**
+                 * Whether the user is the authenticated user making the request.
+                 */
+                me?: boolean;
+                /**
+                 * The resource name of the post author user, which can also be used to identify the user in the [Google People API](https://developers.google.com/people/api/rest/v1/people). Format: `users/{user}`. Will not be populated if the anonymous field is `true` or if the post is from an imported spreadsheet.
+                 */
+                user?: string;
+            }
+            /**
+             * Represents a single post in a comment thread.
+             */
+            interface Post {
+                /**
+                 * Optional. The email of the user who is being newly assigned to the thread as part of this post. Returns a 400 bad request error if: - The parent thread is a CommentThread whose headPost does not have an assignee. - commentAction is specified as `RESOLVE` or `REOPEN`. - `assignee_email` exceeds 2048 UTF-8 code units.
+                 */
+                assigneeEmail?: string;
+                /**
+                 * Output only. The user who created the post.
+                 */
+                author?: PostAuthor;
+                /**
+                 * Action taken as part of creating the post.
+                 * - `COMMENT_ACTION_TYPE_UNSPECIFIED`: Default value. This value is unused.
+                 * - `NO_COMMENT_ACTION_CHANGE`: No action change in this post.
+                 * - `RESOLVE`: This post resolves the thread.
+                 * - `REOPEN`: This post reopens the thread.
+                 */
+                commentAction?: "COMMENT_ACTION_TYPE_UNSPECIFIED" | "NO_COMMENT_ACTION_CHANGE" | "REOPEN" | "RESOLVE";
+                /**
+                 * The content of the post. Required to be non-empty if comment_action is not `RESOLVE` or `REOPEN`. This text content will be handled similarly to comments created in the Sheets editor. It will have similar behaviors for formatting, notifications, etc. May not exceed 2048 UTF-8 code units.
+                 */
+                content?: string;
+                /**
+                 * Output only. The content of the post as HTML.
+                 */
+                contentHtml?: string;
+                /**
+                 * Output only. The time the post was created.
+                 * Format: google-datetime
+                 */
+                createTime?: string;
+                /**
+                 * Output only. Whether the post is deleted. If `true`, content and author fields will be empty.
+                 */
+                deleted?: boolean;
+                /**
+                 * Output only. Whether the post is from a copied spreadsheet. This field cannot be set directly by callers.
+                 */
+                fromCopiedSpreadsheet?: boolean;
+                /**
+                 * Output only. Whether the post is from an imported spreadsheet. This field cannot be set directly by callers.
+                 */
+                fromImportedSpreadsheet?: boolean;
+                /**
+                 * Output only. The unique ID of the post.
+                 */
+                postId?: string;
+                /**
+                 * Output only. The time the post was last updated.
+                 * Format: google-datetime
+                 */
+                updateTime?: string;
+            }
+            /**
+             * The style of a point on the chart.
+             */
+            interface PointStyle {
+                /**
+                 * The point shape. If empty or unspecified, a default shape is used.
+                 * - `POINT_SHAPE_UNSPECIFIED`: Default value.
+                 * - `CIRCLE`: A circle shape.
+                 * - `DIAMOND`: A diamond shape.
+                 * - `HEXAGON`: A hexagon shape.
+                 * - `PENTAGON`: A pentagon shape.
+                 * - `SQUARE`: A square shape.
+                 * - `STAR`: A star shape.
+                 * - `TRIANGLE`: A triangle shape.
+                 * - `X_MARK`: An x-mark shape.
+                 */
+                shape?: "CIRCLE" | "DIAMOND" | "HEXAGON" | "PENTAGON" | "POINT_SHAPE_UNSPECIFIED" | "SQUARE" | "STAR" | "TRIANGLE" | "X_MARK";
+                /**
+                 * The point size. If empty, a default size is used.
+                 * Format: double
+                 */
+                size?: number;
+            }
+            /**
+             * The count limit on rows or columns in the pivot group.
+             */
+            interface PivotGroupLimit {
+                /**
+                 * The order in which the group limit is applied to the pivot table. Pivot group limits are applied from lower to higher order number. Order numbers are normalized to consecutive integers from 0. For write request, to fully customize the applying orders, all pivot group limits should have this field set with an unique number. Otherwise, the order is determined by the index in the PivotTable.rows list and then the PivotTable.columns list.
+                 * Format: int32
+                 */
+                applyOrder?: number;
+                /**
+                 * The count limit.
+                 * Format: int32
+                 */
+                countLimit?: number;
+            }
+            /**
+             * The pivot table filter criteria associated with a specific source column offset.
+             */
+            interface PivotFilterSpec {
+                /**
+                 * The zero-based column offset of the source range.
+                 * Format: int32
+                 */
+                columnOffsetIndex?: number;
+                /**
+                 * The reference to the data source column.
+                 */
+                dataSourceColumnReference?: DataSourceColumnReference;
+                /**
+                 * The criteria for the column.
+                 */
+                filterCriteria?: PivotFilterCriteria;
+            }
+            /**
+             * Properties specific to a linked person.
+             */
+            interface PersonProperties {
+                /**
+                 * Optional. The display format of the person chip. If not set, the default display format is used.
+                 * - `DISPLAY_FORMAT_UNSPECIFIED`: Default value, do not use.
+                 * - `DEFAULT`: Default display format.
+                 * - `LAST_NAME_COMMA_FIRST_NAME`: Last name, first name display format.
+                 * - `EMAIL`: Email display format.
+                 */
+                displayFormat?: "DEFAULT" | "DISPLAY_FORMAT_UNSPECIFIED" | "EMAIL" | "LAST_NAME_COMMA_FIRST_NAME";
+                /**
+                 * Required. The email address linked to this person. This field is always present.
+                 */
+                email?: string;
+            }
+            /**
+             * The specification of a Looker data source.
+             */
+            interface LookerDataSourceSpec {
+                /**
+                 * Name of a Looker model explore.
+                 */
+                explore?: string;
+                /**
+                 * A Looker instance URL.
+                 */
+                instanceUri?: string;
+                /**
+                 * Name of a Looker model.
+                 */
+                model?: string;
+            }
+            /**
+             * Formatting options for key value.
+             */
+            interface KeyValueFormat {
+                /**
+                 * Specifies the horizontal text positioning of key value. This field is optional. If not specified, default positioning is used.
+                 */
+                position?: TextPosition;
+                /**
+                 * Text formatting options for key value. The link field is not supported.
+                 */
+                textFormat?: TextFormat;
+            }
+            /**
+             * Represents a time interval, encoded as a Timestamp start (inclusive) and a Timestamp end (exclusive). The start must be less than or equal to the end. When the start equals the end, the interval is empty (matches no time). When both start and end are unspecified, the interval matches any time.
+             */
+            interface Interval {
+                /**
+                 * Optional. Exclusive end of the interval. If specified, a Timestamp matching this interval will have to be before the end.
+                 * Format: google-datetime
+                 */
+                endTime?: string;
+                /**
+                 * Optional. Inclusive start of the interval. If specified, a Timestamp matching this interval will have to be the same or after the start.
+                 * Format: google-datetime
+                 */
+                startTime?: string;
+            }
+            /**
+             * The result of creating a comment.
+             */
+            interface InsertCommentResponse {
+                /**
+                 * The newly-inserted comment thread.
+                 */
+                commentThread?: CommentThread;
+            }
+            /**
+             * Inserts a CommentThread into the spreadsheet.
+             */
+            interface InsertCommentRequest {
+                /**
+                 * Optional. The email address of the assignee of the comment. Leave empty for a non-assigned comment. May not exceed 2048 UTF-8 code units.
+                 */
+                assigneeEmailAddress?: string;
+                /**
+                 * The text of the comment, as plain text. This text content will be handled similarly to comments created in the Sheets editor. It will have similar behaviors for formatting, notifications, etc. This field cannot be empty, and must not exceed 2048 UTF-8 code units.
+                 */
+                content?: string;
+                /**
+                 * The GridCoordinate in the sheet that is tied to this comment.
+                 */
+                coordinate?: GridCoordinate;
+            }
+            /**
+             * The filter criteria associated with a specific column.
+             */
+            interface FilterSpec {
+                /**
+                 * The zero-based column index.
+                 * Format: int32
+                 */
+                columnIndex?: number;
+                /**
+                 * Reference to a data source column.
+                 */
+                dataSourceColumnReference?: DataSourceColumnReference;
+                /**
+                 * The criteria for the column.
+                 */
+                filterCriteria?: FilterCriteria;
+            }
+            /**
+             * A border along an embedded object.
+             */
+            interface EmbeddedObjectBorder {
+                /**
+                 * The color of the border. Deprecated: Use color_style.
+                 * @deprecated
+                 */
+                color?: Color;
+                /**
+                 * The color of the border. If color is also set, this field takes precedence.
+                 */
+                colorStyle?: ColorStyle;
+            }
+            /**
+             * An image embedded in a sheet. Embedded images appear over the sheet's grid.
+             */
+            interface EmbeddedImage {
+                /**
+                 * The ID of the embedded image.
+                 * Format: int32
+                 */
+                embeddedImageId?: number;
+                /**
+                 * The position of the embedded image.
+                 */
+                position?: EmbeddedObjectPosition;
+            }
+            /**
+             * Styling for dropdowns.
+             */
+            interface DropdownStyle {
+                /**
+                 * Optional. Background color of the dropdown.
+                 */
+                backgroundColorStyle?: ColorStyle;
+                /**
+                 * Optional. Text color of the dropdown.
+                 */
+                foregroundColorStyle?: ColorStyle;
+            }
+            /**
+             * A drawing in a sheet.
+             */
+            interface Drawing {
+                /**
+                 * The ID of the drawing.
+                 * Format: int32
+                 */
+                drawingId?: number;
+                /**
+                 * The position of the drawing. Note that drawing can be positioned only on existing sheet. Also, width and height of drawing can be automatically adjusted to keep it within permitted limits.
+                 */
+                position?: EmbeddedObjectPosition;
+            }
+            /**
+             * The result of removing duplicates in a range.
+             */
+            interface DeleteDuplicatesResponse {
+                /**
+                 * The number of duplicate rows removed.
+                 * Format: int32
+                 */
+                duplicatesRemovedCount?: number;
+            }
+            /**
+             * Removes rows within this range that contain values in the specified columns that are duplicates of values in any previous row. Rows with identical values but different letter cases, formatting, or formulas are considered to be duplicates. This request also removes duplicate rows hidden from view (for example, due to a filter). When removing duplicates, the first instance of each duplicate row scanning from the top downwards is kept in the resulting range. Content outside of the specified range isn't removed, and rows considered duplicates do not have to be adjacent to each other in the range.
+             */
+            interface DeleteDuplicatesRequest {
+                /**
+                 * The columns in the range to analyze for duplicate values. If no columns are selected then all columns are analyzed for duplicates.
+                 */
+                comparisonColumns?: DimensionRange[];
+                /**
+                 * The range to remove duplicates rows from.
+                 */
+                range?: GridRange;
+            }
+            /**
+             * Deletes a data source. The request also deletes the associated data source sheet, and unlinks all associated data source objects.
+             */
+            interface DeleteDataSourceRequest {
+                /**
+                 * The ID of the data source to delete.
+                 */
+                dataSourceId?: string;
+            }
+            /**
+             * Deletes a CommentThread. Returns a 400 bad request error if the requesting user is not the author of the headPost.
+             */
+            interface DeleteCommentRequest {
+                /**
+                 * The ID of the CommentThread that is being deleted.
+                 */
+                commentId?: string;
+            }
+            /**
+             * Deletes a reply Post from a CommentThread. Returns a 400 bad request error if: - The requesting user is not the author of the post. - The reply post contains a comment action. - The reply post contains an assignee.
+             */
+            interface DeleteCommentReplyRequest {
+                /**
+                 * The ID of the CommentThread which the post belongs to.
+                 */
+                commentId?: string;
+                /**
+                 * The ID of the reply Post being deleted.
+                 */
+                postId?: string;
+            }
+            /**
+             * A data source table, which allows the user to import a static table of data from the DataSource into Sheets. This is also known as "Extract" in the Sheets editor.
+             */
+            interface DataSourceTable {
+                /**
+                 * The type to select columns for the data source table. Defaults to SELECTED.
+                 * - `DATA_SOURCE_TABLE_COLUMN_SELECTION_TYPE_UNSPECIFIED`: The default column selection type, do not use.
+                 * - `SELECTED`: Select columns specified by columns field.
+                 * - `SYNC_ALL`: Sync all current and future columns in the data source. If set, the data source table fetches all the columns in the data source at the time of refresh.
+                 */
+                columnSelectionType?: "DATA_SOURCE_TABLE_COLUMN_SELECTION_TYPE_UNSPECIFIED" | "SELECTED" | "SYNC_ALL";
+                /**
+                 * Columns selected for the data source table. The column_selection_type must be SELECTED.
+                 */
+                columns?: DataSourceColumnReference[];
+                /**
+                 * Output only. The data execution status.
+                 * Output only (read-only).
+                 */
+                dataExecutionStatus?: DataExecutionStatus;
+                /**
+                 * The ID of the data source the data source table is associated with.
+                 */
+                dataSourceId?: string;
+                /**
+                 * Filter specifications in the data source table.
+                 */
+                filterSpecs?: FilterSpec[];
+                /**
+                 * The limit of rows to return. If not set, a default limit is applied. Please refer to the Sheets editor for the default and max limit.
+                 * Format: int32
+                 */
+                rowLimit?: number;
+                /**
+                 * Sort specifications in the data source table. The result of the data source table is sorted based on the sort specifications in order.
+                 */
+                sortSpecs?: SortSpec[];
+            }
+            /**
+             * This specifies the details of the data source. For example, for BigQuery, this specifies information about the BigQuery source.
+             */
+            interface DataSourceSpec {
+                /**
+                 * A BigQueryDataSourceSpec.
+                 */
+                bigQuery?: BigQueryDataSourceSpec;
+                /**
+                 * A LookerDatasourceSpec.
+                 */
+                looker?: LookerDataSourceSpec;
+                /**
+                 * The parameters of the data source, used when querying the data source.
+                 */
+                parameters?: DataSourceParameter[];
+            }
+            /**
+             * Additional properties of a DATA_SOURCE sheet.
+             */
+            interface DataSourceSheetProperties {
+                /**
+                 * The columns displayed on the sheet, corresponding to the values in RowData.
+                 */
+                columns?: DataSourceColumn[];
+                /**
+                 * The data execution status.
+                 */
+                dataExecutionStatus?: DataExecutionStatus;
+                /**
+                 * ID of the DataSource the sheet is connected to.
+                 */
+                dataSourceId?: string;
+            }
+            /**
+             * A range along a single dimension on a DATA_SOURCE sheet.
+             */
+            interface DataSourceSheetDimensionRange {
+                /**
+                 * The columns on the data source sheet.
+                 */
+                columnReferences?: DataSourceColumnReference[];
+                /**
+                 * The ID of the data source sheet the range is on.
+                 * Format: int32
+                 */
+                sheetId?: number;
+            }
+            /**
+             * A weekly schedule for data to refresh on specific days in a given time interval.
+             */
+            interface DataSourceRefreshWeeklySchedule {
+                /**
+                 * Days of the week to refresh. At least one day must be specified.
+                 */
+                daysOfWeek?: ("DAY_OF_WEEK_UNSPECIFIED" | "FRIDAY" | "MONDAY" | "SATURDAY" | "SUNDAY" | "THURSDAY" | "TUESDAY" | "WEDNESDAY")[];
+                /**
+                 * The start time of a time interval in which a data source refresh is scheduled. Only `hours` part is used. The time interval size defaults to that in the Sheets editor.
+                 */
+                startTime?: TimeOfDay;
+            }
+            /**
+             * Schedule for refreshing the data source. Data sources in the spreadsheet are refreshed within a time interval. You can specify the start time by clicking the Scheduled Refresh button in the Sheets editor, but the interval is fixed at 4 hours. For example, if you specify a start time of 8 AM , the refresh will take place between 8 AM and 12 PM every day.
+             */
+            interface DataSourceRefreshSchedule {
+                /**
+                 * Daily refresh schedule.
+                 */
+                dailySchedule?: DataSourceRefreshDailySchedule;
+                /**
+                 * True if the refresh schedule is enabled, or false otherwise.
+                 */
+                enabled?: boolean;
+                /**
+                 * Monthly refresh schedule.
+                 */
+                monthlySchedule?: DataSourceRefreshMonthlySchedule;
+                /**
+                 * Output only. The time interval of the next run.
+                 * Output only (read-only).
+                 */
+                nextRun?: Interval;
+                /**
+                 * The scope of the refresh. Must be ALL_DATA_SOURCES.
+                 * - `DATA_SOURCE_REFRESH_SCOPE_UNSPECIFIED`: Default value, do not use.
+                 * - `ALL_DATA_SOURCES`: Refreshes all data sources and their associated data source objects in the spreadsheet.
+                 */
+                refreshScope?: "ALL_DATA_SOURCES" | "DATA_SOURCE_REFRESH_SCOPE_UNSPECIFIED";
+                /**
+                 * Weekly refresh schedule.
+                 */
+                weeklySchedule?: DataSourceRefreshWeeklySchedule;
+            }
+            /**
+             * A monthly schedule for data to refresh on specific days in the month in a given time interval.
+             */
+            interface DataSourceRefreshMonthlySchedule {
+                /**
+                 * Days of the month to refresh. Only 1-28 are supported, mapping to the 1st to the 28th day. At least one day must be specified.
+                 */
+                daysOfMonth?: number[];
+                /**
+                 * The start time of a time interval in which a data source refresh is scheduled. Only `hours` part is used. The time interval size defaults to that in the Sheets editor.
+                 */
+                startTime?: TimeOfDay;
+            }
+            /**
+             * A schedule for data to refresh every day in a given time interval.
+             */
+            interface DataSourceRefreshDailySchedule {
+                /**
+                 * The start time of a time interval in which a data source refresh is scheduled. Only `hours` part is used. The time interval size defaults to that in the Sheets editor.
+                 */
+                startTime?: TimeOfDay;
+            }
+            /**
+             * A parameter in a data source's query. The parameter allows the user to pass in values from the spreadsheet into a query.
+             */
+            interface DataSourceParameter {
+                /**
+                 * Named parameter. Must be a legitimate identifier for the DataSource that supports it. For example, [BigQuery identifier](https://cloud.google.com/bigquery/docs/reference/standard-sql/lexical#identifiers).
+                 */
+                name?: string;
+                /**
+                 * ID of a NamedRange. Its size must be 1x1.
+                 */
+                namedRangeId?: string;
+                /**
+                 * A range that contains the value of the parameter. Its size must be 1x1.
+                 */
+                range?: GridRange;
+            }
+            /**
+             * A list of references to data source objects.
+             */
+            interface DataSourceObjectReferences {
+                /**
+                 * The references.
+                 */
+                references?: DataSourceObjectReference[];
+            }
+            /**
+             * Reference to a data source object.
+             */
+            interface DataSourceObjectReference {
+                /**
+                 * References to a data source chart.
+                 * Format: int32
+                 */
+                chartId?: number;
+                /**
+                 * References to a cell containing DataSourceFormula.
+                 */
+                dataSourceFormulaCell?: GridCoordinate;
+                /**
+                 * References to a data source PivotTable anchored at the cell.
+                 */
+                dataSourcePivotTableAnchorCell?: GridCoordinate;
+                /**
+                 * References to a DataSourceTable anchored at the cell.
+                 */
+                dataSourceTableAnchorCell?: GridCoordinate;
+                /**
+                 * References to a DATA_SOURCE sheet.
+                 */
+                sheetId?: string;
+            }
+            /**
+             * A data source formula.
+             */
+            interface DataSourceFormula {
+                /**
+                 * Output only. The data execution status.
+                 * Output only (read-only).
+                 */
+                dataExecutionStatus?: DataExecutionStatus;
+                /**
+                 * The ID of the data source the formula is associated with.
+                 */
+                dataSourceId?: string;
+            }
+            /**
+             * An unique identifier that references a data source column.
+             */
+            interface DataSourceColumnReference {
+                /**
+                 * The display name of the column. It should be unique within a data source.
+                 */
+                name?: string;
+            }
+            /**
+             * A column in a data source.
+             */
+            interface DataSourceColumn {
+                /**
+                 * The formula of the calculated column.
+                 */
+                formula?: string;
+                /**
+                 * The column reference.
+                 */
+                reference?: DataSourceColumnReference;
+            }
+            /**
+             * Properties of a data source chart.
+             */
+            interface DataSourceChartProperties {
+                /**
+                 * Output only. The data execution status.
+                 * Output only (read-only).
+                 */
+                dataExecutionStatus?: DataExecutionStatus;
+                /**
+                 * ID of the data source that the chart is associated with.
+                 */
+                dataSourceId?: string;
+            }
+            /**
+             * Information about an external data source in the spreadsheet.
+             */
+            interface DataSource {
+                /**
+                 * All calculated columns in the data source.
+                 */
+                calculatedColumns?: DataSourceColumn[];
+                /**
+                 * The spreadsheet-scoped unique ID that identifies the data source. Example: 1080547365.
+                 */
+                dataSourceId?: string;
+                /**
+                 * The ID of the Sheet connected with the data source. The field cannot be changed once set. When creating a data source, an associated DATA_SOURCE sheet is also created, if the field is not specified, the ID of the created sheet will be randomly generated.
+                 * Format: int32
+                 */
+                sheetId?: number;
+                /**
+                 * The DataSourceSpec for the data source connected with this spreadsheet.
+                 */
+                spec?: DataSourceSpec;
+            }
+            /**
+             * Settings for one set of data labels. Data labels are annotations that appear next to a set of data, such as the points on a line chart, and provide additional information about what the data represents, such as a text representation of the value behind that point on the graph.
+             */
+            interface DataLabel {
+                /**
+                 * Data to use for custom labels. Only used if type is set to CUSTOM. This data must be the same length as the series or other element this data label is applied to. In addition, if the series is split into multiple source ranges, this source data must come from the next column in the source data. For example, if the series is B2:B4,E6:E8 then this data must come from C2:C4,F6:F8.
+                 */
+                customLabelData?: ChartData;
+                /**
+                 * The placement of the data label relative to the labeled data.
+                 * - `DATA_LABEL_PLACEMENT_UNSPECIFIED`: The positioning is determined automatically by the renderer.
+                 * - `CENTER`: Center within a bar or column, both horizontally and vertically.
+                 * - `LEFT`: To the left of a data point.
+                 * - `RIGHT`: To the right of a data point.
+                 * - `ABOVE`: Above a data point.
+                 * - `BELOW`: Below a data point.
+                 * - `INSIDE_END`: Inside a bar or column at the end (top if positive, bottom if negative).
+                 * - `INSIDE_BASE`: Inside a bar or column at the base.
+                 * - `OUTSIDE_END`: Outside a bar or column at the end.
+                 */
+                placement?: "ABOVE" | "BELOW" | "CENTER" | "DATA_LABEL_PLACEMENT_UNSPECIFIED" | "INSIDE_BASE" | "INSIDE_END" | "LEFT" | "OUTSIDE_END" | "RIGHT";
+                /**
+                 * The text format used for the data label. The link field is not supported.
+                 */
+                textFormat?: TextFormat;
+                /**
+                 * The type of the data label.
+                 * - `DATA_LABEL_TYPE_UNSPECIFIED`: The data label type is not specified and will be interpreted depending on the context of the data label within the chart.
+                 * - `NONE`: The data label is not displayed.
+                 * - `DATA`: The data label is displayed using values from the series data.
+                 * - `CUSTOM`: The data label is displayed using values from a custom data source indicated by customLabelData.
+                 */
+                type?: "CUSTOM" | "DATA" | "DATA_LABEL_TYPE_UNSPECIFIED" | "NONE";
+            }
+            /**
+             * The data execution status. A data execution is created to sync a data source object with the latest data from a DataSource. It is usually scheduled to run at background, you can check its state to tell if an execution completes There are several scenarios where a data execution is triggered to run: * Adding a data source creates an associated data source sheet as well as a data execution to sync the data from the data source to the sheet. * Updating a data source creates a data execution to refresh the associated data source sheet similarly. * You can send refresh request to explicitly refresh one or multiple data source objects.
+             */
+            interface DataExecutionStatus {
+                /**
+                 * The error code.
+                 * - `DATA_EXECUTION_ERROR_CODE_UNSPECIFIED`: Default value, do not use.
+                 * - `TIMED_OUT`: The data execution timed out.
+                 * - `TOO_MANY_ROWS`: The data execution returns more rows than the limit.
+                 * - `TOO_MANY_COLUMNS`: The data execution returns more columns than the limit.
+                 * - `TOO_MANY_CELLS`: The data execution returns more cells than the limit.
+                 * - `ENGINE`: Error is received from the backend data execution engine (e.g. BigQuery). Check error_message for details.
+                 * - `PARAMETER_INVALID`: One or some of the provided data source parameters are invalid.
+                 * - `UNSUPPORTED_DATA_TYPE`: The data execution returns an unsupported data type.
+                 * - `DUPLICATE_COLUMN_NAMES`: The data execution returns duplicate column names or aliases.
+                 * - `INTERRUPTED`: The data execution is interrupted. Please refresh later.
+                 * - `CONCURRENT_QUERY`: The data execution is currently in progress, can not be refreshed until it completes.
+                 * - `OTHER`: Other errors.
+                 * - `TOO_MANY_CHARS_PER_CELL`: The data execution returns values that exceed the maximum characters allowed in a single cell.
+                 * - `DATA_NOT_FOUND`: The database referenced by the data source is not found. *\/
+                 * - `PERMISSION_DENIED`: The user does not have access to the database referenced by the data source.
+                 * - `MISSING_COLUMN_ALIAS`: The data execution returns columns with missing aliases.
+                 * - `OBJECT_NOT_FOUND`: The data source object does not exist.
+                 * - `OBJECT_IN_ERROR_STATE`: The data source object is currently in error state. To force refresh, set force in RefreshDataSourceRequest.
+                 * - `OBJECT_SPEC_INVALID`: The data source object specification is invalid.
+                 * - `DATA_EXECUTION_CANCELLED`: The data execution has been cancelled.
+                 */
+                errorCode?: "CONCURRENT_QUERY" | "DATA_EXECUTION_CANCELLED" | "DATA_EXECUTION_ERROR_CODE_UNSPECIFIED" | "DATA_NOT_FOUND" | "DUPLICATE_COLUMN_NAMES" | "ENGINE" | "INTERRUPTED" | "MISSING_COLUMN_ALIAS" | "OBJECT_IN_ERROR_STATE" | "OBJECT_NOT_FOUND" | "OBJECT_SPEC_INVALID" | "OTHER" | "PARAMETER_INVALID" | "PERMISSION_DENIED" | "TIMED_OUT" | "TOO_MANY_CELLS" | "TOO_MANY_CHARS_PER_CELL" | "TOO_MANY_COLUMNS" | "TOO_MANY_ROWS" | "UNSUPPORTED_DATA_TYPE";
+                /**
+                 * The error message, which may be empty.
+                 */
+                errorMessage?: string;
+                /**
+                 * Gets the time the data last successfully refreshed.
+                 * Format: google-datetime
+                 */
+                lastRefreshTime?: string;
+                /**
+                 * The state of the data execution.
+                 * - `DATA_EXECUTION_STATE_UNSPECIFIED`: Default value, do not use.
+                 * - `NOT_STARTED`: The data execution has not started.
+                 * - `RUNNING`: The data execution has started and is running.
+                 * - `CANCELLING`: The data execution is currently being cancelled.
+                 * - `SUCCEEDED`: The data execution has completed successfully.
+                 * - `FAILED`: The data execution has completed with errors.
+                 */
+                state?: "CANCELLING" | "DATA_EXECUTION_STATE_UNSPECIFIED" | "FAILED" | "NOT_STARTED" | "RUNNING" | "SUCCEEDED";
+            }
+            /**
+             * Represents a single comment thread inside a spreadsheet.
+             */
+            interface CommentThread {
+                /**
+                 * The ID of the CommentAnchor in the sheet that this thread is tied to.
+                 */
+                anchorId?: string;
+                /**
+                 * The unique ID of the comment thread.
+                 */
+                commentId?: string;
+                /**
+                 * The first post in the thread.
+                 */
+                headPost?: Post;
+                /**
+                 * The quoted text from the spreadsheet when the comment was created, formatted as plain-text.
+                 */
+                plainTextQuote?: string;
+                /**
+                 * Replies to the head post.
+                 */
+                replies?: Post[];
+                /**
+                 * Whether the thread is open or resolved.
+                 * - `STATUS_UNSPECIFIED`: Default value. This value is unused.
+                 * - `OPEN`: The comment thread is open.
+                 * - `RESOLVED`: The comment thread is resolved.
+                 */
+                status?: "OPEN" | "RESOLVED" | "STATUS_UNSPECIFIED";
+            }
+            /**
+             * A location in the spreadsheet that is tied to a CommentThread with the same anchorId. Note: Multiple anchors may refer to the same location.
+             */
+            interface CommentAnchor {
+                /**
+                 * The unique ID of the comment anchor. Output only.
+                 */
+                anchorId?: string;
+                /**
+                 * The coordinate range inside the sheet where this comment is anchored.
+                 */
+                range?: GridRange;
+            }
+            /**
+             * The request for clearing a range of values in a spreadsheet.
+             */
+            interface ClearValuesRequest {
+            }
+            /**
+             * The run of a chip. The chip continues until the start index of the next run.
+             */
+            interface ChipRun {
+                /**
+                 * Optional. The chip of this run.
+                 */
+                chip?: Chip;
+                /**
+                 * Required. The zero-based character index where this run starts, in UTF-16 code units.
+                 * Format: int32
+                 */
+                startIndex?: number;
+            }
+            /**
+             * The Smart Chip.
+             */
+            interface Chip {
+                /**
+                 * Properties of a linked person.
+                 */
+                personProperties?: PersonProperties;
+                /**
+                 * Properties of a rich link.
+                 */
+                richLinkProperties?: RichLinkProperties;
+            }
+            /**
+             * Allows you to organize numeric values in a source data column into buckets of constant size.
+             */
+            interface ChartHistogramRule {
+                /**
+                 * The size of the buckets that are created. Must be positive.
+                 * Format: double
+                 */
+                intervalSize?: number;
+                /**
+                 * The maximum value at which items are placed into buckets. Values greater than the maximum are grouped into a single bucket. If omitted, it is determined by the maximum item value.
+                 * Format: double
+                 */
+                maxValue?: number;
+                /**
+                 * The minimum value at which items are placed into buckets. Values that are less than the minimum are grouped into a single bucket. If omitted, it is determined by the minimum item value.
+                 * Format: double
+                 */
+                minValue?: number;
+            }
+            /**
+             * An optional setting on the ChartData of the domain of a data source chart that defines buckets for the values in the domain rather than breaking out each individual value. For example, when plotting a data source chart, you can specify a histogram rule on the domain (it should only contain numeric values), grouping its values into buckets. Any values of a chart series that fall into the same bucket are aggregated based on the aggregate_type.
+             */
+            interface ChartGroupRule {
+                /**
+                 * A ChartDateTimeRule.
+                 */
+                dateTimeRule?: ChartDateTimeRule;
+                /**
+                 * A ChartHistogramRule
+                 */
+                histogramRule?: ChartHistogramRule;
+            }
+            /**
+             * Allows you to organize the date-time values in a source data column into buckets based on selected parts of their date or time values.
+             */
+            interface ChartDateTimeRule {
+                /**
+                 * The type of date-time grouping to apply.
+                 * - `CHART_DATE_TIME_RULE_TYPE_UNSPECIFIED`: The default type, do not use.
+                 * - `SECOND`: Group dates by second, from 0 to 59.
+                 * - `MINUTE`: Group dates by minute, from 0 to 59.
+                 * - `HOUR`: Group dates by hour using a 24-hour system, from 0 to 23.
+                 * - `HOUR_MINUTE`: Group dates by hour and minute using a 24-hour system, for example 19:45.
+                 * - `HOUR_MINUTE_AMPM`: Group dates by hour and minute using a 12-hour system, for example 7:45 PM. The AM/PM designation is translated based on the spreadsheet locale.
+                 * - `DAY_OF_WEEK`: Group dates by day of week, for example Sunday. The days of the week will be translated based on the spreadsheet locale.
+                 * - `DAY_OF_YEAR`: Group dates by day of year, from 1 to 366. Note that dates after Feb. 29 fall in different buckets in leap years than in non-leap years.
+                 * - `DAY_OF_MONTH`: Group dates by day of month, from 1 to 31.
+                 * - `DAY_MONTH`: Group dates by day and month, for example 22-Nov. The month is translated based on the spreadsheet locale.
+                 * - `MONTH`: Group dates by month, for example Nov. The month is translated based on the spreadsheet locale.
+                 * - `QUARTER`: Group dates by quarter, for example Q1 (which represents Jan-Mar).
+                 * - `YEAR`: Group dates by year, for example 2008.
+                 * - `YEAR_MONTH`: Group dates by year and month, for example 2008-Nov. The month is translated based on the spreadsheet locale.
+                 * - `YEAR_QUARTER`: Group dates by year and quarter, for example 2008 Q4.
+                 * - `YEAR_MONTH_DAY`: Group dates by year, month, and day, for example 2008-11-22.
+                 */
+                type?: "CHART_DATE_TIME_RULE_TYPE_UNSPECIFIED" | "DAY_MONTH" | "DAY_OF_MONTH" | "DAY_OF_WEEK" | "DAY_OF_YEAR" | "HOUR" | "HOUR_MINUTE" | "HOUR_MINUTE_AMPM" | "MINUTE" | "MONTH" | "QUARTER" | "SECOND" | "YEAR" | "YEAR_MONTH" | "YEAR_MONTH_DAY" | "YEAR_QUARTER";
+            }
+            /**
+             * Custom number formatting options for chart attributes.
+             */
+            interface ChartCustomNumberFormatOptions {
+                /**
+                 * Custom prefix to be prepended to the chart attribute. This field is optional.
+                 */
+                prefix?: string;
+                /**
+                 * Custom suffix to be appended to the chart attribute. This field is optional.
+                 */
+                suffix?: string;
+            }
+            /**
+             * The options that define a "view window" for a chart (such as the visible values in an axis).
+             */
+            interface ChartAxisViewWindowOptions {
+                /**
+                 * The maximum numeric value to be shown in this view window. If unset, will automatically determine a maximum value that looks good for the data.
+                 * Format: double
+                 */
+                viewWindowMax?: number;
+                /**
+                 * The minimum numeric value to be shown in this view window. If unset, will automatically determine a minimum value that looks good for the data.
+                 * Format: double
+                 */
+                viewWindowMin?: number;
+                /**
+                 * The view window's mode.
+                 * - `DEFAULT_VIEW_WINDOW_MODE`: The default view window mode used in the Sheets editor for this chart type. In most cases, if set, the default mode is equivalent to `PRETTY`.
+                 * - `VIEW_WINDOW_MODE_UNSUPPORTED`: Do not use. Represents that the currently set mode is not supported by the API.
+                 * - `EXPLICIT`: Follows the min and max exactly if specified. If a value is unspecified, it will fall back to the `PRETTY` value.
+                 * - `PRETTY`: Chooses a min and max that make the chart look good. Both min and max are ignored in this mode.
+                 */
+                viewWindowMode?: "DEFAULT_VIEW_WINDOW_MODE" | "EXPLICIT" | "PRETTY" | "VIEW_WINDOW_MODE_UNSUPPORTED";
+            }
+            /**
+             * The status of cancelling a single data source object refresh.
+             */
+            interface CancelDataSourceRefreshStatus {
+                /**
+                 * Reference to the data source object whose refresh is being cancelled.
+                 */
+                reference?: DataSourceObjectReference;
+                /**
+                 * The cancellation status.
+                 */
+                refreshCancellationStatus?: RefreshCancellationStatus;
+            }
+            /**
+             * The response from cancelling one or multiple data source object refreshes.
+             */
+            interface CancelDataSourceRefreshResponse {
+                /**
+                 * The cancellation statuses of refreshes of all data source objects specified in the request. If is_all is specified, the field contains only those in failure status. Refreshing and canceling refresh the same data source object is also not allowed in the same `batchUpdate`.
+                 */
+                statuses?: CancelDataSourceRefreshStatus[];
+            }
+            /**
+             * Cancels one or multiple refreshes of data source objects in the spreadsheet by the specified references. The request requires an additional `bigquery.readonly` OAuth scope if you are cancelling a refresh on a BigQuery data source.
+             */
+            interface CancelDataSourceRefreshRequest {
+                /**
+                 * Reference to a DataSource. If specified, cancels all associated data source object refreshes for this data source.
+                 */
+                dataSourceId?: string;
+                /**
+                 * Cancels all existing data source object refreshes for all data sources in the spreadsheet.
+                 */
+                isAll?: boolean;
+                /**
+                 * References to data source objects whose refreshes are to be cancelled.
+                 */
+                references?: DataSourceObjectReferences;
+            }
+            /**
+             * Specifies a BigQuery table definition. Only [native tables](https://cloud.google.com/bigquery/docs/tables-intro) are allowed.
+             */
+            interface BigQueryTableSpec {
+                /**
+                 * The BigQuery dataset id.
+                 */
+                datasetId?: string;
+                /**
+                 * The BigQuery table id.
+                 */
+                tableId?: string;
+                /**
+                 * The ID of a BigQuery project the table belongs to. If not specified, the project_id is assumed.
+                 */
+                tableProjectId?: string;
+            }
+            /**
+             * Specifies a custom BigQuery query.
+             */
+            interface BigQueryQuerySpec {
+                /**
+                 * The raw query string.
+                 */
+                rawQuery?: string;
+            }
+            /**
+             * The specification of a BigQuery data source that's connected to a sheet.
+             */
+            interface BigQueryDataSourceSpec {
+                /**
+                 * The ID of a BigQuery enabled Google Cloud project with a billing account attached. For any queries executed against the data source, the project is charged.
+                 */
+                projectId?: string;
+                /**
+                 * A BigQueryQuerySpec.
+                 */
+                querySpec?: BigQueryQuerySpec;
+                /**
+                 * A BigQueryTableSpec.
+                 */
+                tableSpec?: BigQueryTableSpec;
+            }
+            /**
+             * Style override settings for a single series data point.
+             */
+            interface BasicSeriesDataPointStyleOverride {
+                /**
+                 * Color of the series data point. If empty, the series default is used. Deprecated: Use color_style.
+                 * @deprecated
+                 */
+                color?: Color;
+                /**
+                 * Color of the series data point. If empty, the series default is used. If color is also set, this field takes precedence.
+                 */
+                colorStyle?: ColorStyle;
+                /**
+                 * The zero-based index of the series data point.
+                 * Format: int32
+                 */
+                index?: number;
+                /**
+                 * Point style of the series data point. Valid only if the chartType is AREA, LINE, or SCATTER. COMBO charts are also supported if the series chart type is AREA, LINE, or SCATTER. If empty, the series default is used.
+                 */
+                pointStyle?: PointStyle;
+            }
+            /**
+             * Formatting options for baseline value.
+             */
+            interface BaselineValueFormat {
+                /**
+                 * The comparison type of key value with baseline value.
+                 * - `COMPARISON_TYPE_UNDEFINED`: Default value, do not use.
+                 * - `ABSOLUTE_DIFFERENCE`: Use absolute difference between key and baseline value.
+                 * - `PERCENTAGE_DIFFERENCE`: Use percentage difference between key and baseline value.
+                 */
+                comparisonType?: "ABSOLUTE_DIFFERENCE" | "COMPARISON_TYPE_UNDEFINED" | "PERCENTAGE_DIFFERENCE";
+                /**
+                 * Description which is appended after the baseline value. This field is optional.
+                 */
+                description?: string;
+                /**
+                 * Color to be used, in case baseline value represents a negative change for key value. This field is optional. Deprecated: Use negative_color_style.
+                 * @deprecated
+                 */
+                negativeColor?: Color;
+                /**
+                 * Color to be used, in case baseline value represents a negative change for key value. This field is optional. If negative_color is also set, this field takes precedence.
+                 */
+                negativeColorStyle?: ColorStyle;
+                /**
+                 * Specifies the horizontal text positioning of baseline value. This field is optional. If not specified, default positioning is used.
+                 */
+                position?: TextPosition;
+                /**
+                 * Color to be used, in case baseline value represents a positive change for key value. This field is optional. Deprecated: Use positive_color_style.
+                 * @deprecated
+                 */
+                positiveColor?: Color;
+                /**
+                 * Color to be used, in case baseline value represents a positive change for key value. This field is optional. If positive_color is also set, this field takes precedence.
+                 */
+                positiveColorStyle?: ColorStyle;
+                /**
+                 * Text formatting options for baseline value. The link field is not supported.
+                 */
+                textFormat?: TextFormat;
+            }
+            /**
+             * The result of adding a slicer to a spreadsheet.
+             */
+            interface AddSlicerResponse {
+                /**
+                 * The newly added slicer.
+                 */
+                slicer?: Slicer;
+            }
+            /**
+             * Adds a slicer to a sheet in the spreadsheet.
+             */
+            interface AddSlicerRequest {
+                /**
+                 * The slicer that should be added to the spreadsheet, including the position where it should be placed. The slicerId field is optional; if one is not set, an id will be randomly generated. (It is an error to specify the ID of a slicer that already exists.)
+                 */
+                slicer?: Slicer;
+            }
+            /**
+             * The result of adding a data source.
+             */
+            interface AddDataSourceResponse {
+                /**
+                 * The data execution status.
+                 */
+                dataExecutionStatus?: DataExecutionStatus;
+                /**
+                 * The data source that was created.
+                 */
+                dataSource?: DataSource;
+            }
+            /**
+             * Adds a data source. After the data source is added successfully, an associated DATA_SOURCE sheet is created and an execution is triggered to refresh the sheet to read data from the data source. The request requires an additional `bigquery.readonly` OAuth scope if you are adding a BigQuery data source.
+             */
+            interface AddDataSourceRequest {
+                /**
+                 * The data source to add.
+                 */
+                dataSource?: DataSource;
+            }
+            /**
+             * The result of creating a reply.
+             */
+            interface AddCommentReplyResponse {
+                /**
+                 * The newly-inserted reply Post.
+                 */
+                post?: Post;
+            }
+            /**
+             * Inserts a reply Post into a CommentThread.
+             */
+            interface AddCommentReplyRequest {
+                /**
+                 * The ID of the CommentThread to add the reply to.
+                 */
+                commentId?: string;
+                /**
+                 * The Post representing the reply.
+                 */
+                post?: Post;
             }
         }
     }

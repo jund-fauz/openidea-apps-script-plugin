@@ -20,7 +20,8 @@ another version, or HEAD, and writes it to `appsscript.json`.
 To use a library's local files while it is on HEAD, or its `.d.ts` files, attach its folder in **Configure Apps Script
 Environment...**. Plugins can only read files of open projects, so open that folder as a project once; a copy is kept.
 
-The Apps Script types come with the plugin; a copy in the project's `node_modules` is used instead if there is
+The Apps Script types come with the plugin: `@types/google-apps-script`, with the newer Sheets and Drive schemas and
+fields of [`@jund-fauz/google-apps-script-types`](https://jsr.io/@jund-fauz/google-apps-script-types) added; a copy in the project's `node_modules` is used instead if there is
 one.
 
 A project with a `jsconfig.json` or `tsconfig.json` of its own only knows what that file says. Enabling the environment
@@ -62,7 +63,7 @@ are in the plugin's own folder. An `extends` line points to that folder on this 
 ```bash
 cargo test
 tests/typescript.sh <typescript package> [<@types/google-apps-script>]   # generated types, in real TypeScript
-python assets/bundle-types.py <@types/google-apps-script>   # update the types; then change BUNDLED_NAME
+python assets/bundle-types.py <@types/google-apps-script> [<version on JSR>]   # update the types; then change BUNDLED_NAME
 cargo test --release speed -- --ignored --nocapture
 openidea-plugin build && openidea-plugin pack
 ```

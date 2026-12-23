@@ -54,6 +54,9 @@ check('callback of a generic class', type('name =>'), 'name: string')
 check('result of a generic method', type('lengths ='), t => /MLArray<number>$/.test(t))
 check('chained flattened calls', type('request ='), t => /Manipulation$/.test(t))
 check('Apps Script itself', type('sheet ='), 'sheet: GoogleAppsScript.Spreadsheet.Sheet')
+if (process.env.TYPINGS_BUNDLED) {
+  check('newer fields of advanced services', type('specs ='), t => t.includes('GoogleAppsScript.Sheets.Schema.FilterSpec[]'))
+}
 check('globals of other files', type('own ='), 'own: Date')
 check('a library type in JSDoc', type('given)'), t => /: .*Storage$/.test(t))
 const names = (before, offset) => {
