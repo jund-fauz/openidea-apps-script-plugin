@@ -255,3 +255,25 @@ fn what_the_language_server_offers_is_not_offered_again() {
     // and an existing key it would not replace
     assert_eq!(typed("/** @param {{mode?: On}} v */\nfunction f(v) {}\nf({ m|: 1 })"), ["mode"]);
 }
+
+#[test]
+fn keys_after_chains_and_of_extended_interfaces() {
+    let types = "interface Named { name?: string }\ninterface Sized<T> extends Named { size?: T }";
+    let source = "class Base {\n  /** @return {this} */\n  again() { return this }\n}
+class Requests extends Base {\n  /** @param {Sized<number>} items */\n  add(...items) { return items.flat() }\n}
+class Holder {\n  /** @type {Requests} */\n  requests\n}";
+    let f = Fixture::master(source).with_types(types);
+    for object in ["new Requests().again()", "new Holder().requests"] {
+        let text = format!("const {{ Requests, Holder }} = MASTER\n{object}.add({{ | }})");
+        assert_eq!(labels(&f, &text), ["size", "name"], "{object}");
+        let (_, list) = run(&f, &text, true);
+        assert_eq!(list.items[0].detail.as_deref(), Some("number"));
+    }
+}
+
+#[test]
+fn a_union_with_an_unknown_part_still_offers_the_rest() {
+    let f = Fixture::master("");
+    let text = "/** @param {{a?: number}|(A & B)|function(string): void} o */\nfunction f(...o) { return o.flat() }\nf({ | })";
+    assert_eq!(labels(&f, text), ["a"]);
+}
