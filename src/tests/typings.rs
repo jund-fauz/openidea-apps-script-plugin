@@ -23,8 +23,17 @@ function paste(type) { return type }
 /** @param {{ withLog?: boolean, batch?: number }} options */
 function runWithOptions(options) {}";
 
+/// The comment `MLArray` has in the user's library.
+const ML_ARRAY: &str = "/**
+ * @typedef {{flatting?: boolean, deleteNull?: boolean, unique?: boolean, withLog?: boolean}} MLArrayOptions
+ * @template T
+ */
+class MLArray";
+
 fn fixture() -> Fixture {
-    Fixture::master(&format!("{LIBRARY}\n{REQUESTS}"))
+    let requests = REQUESTS.replacen("/** @template T */\nclass MLArray", ML_ARRAY, 1);
+    assert_ne!(requests, REQUESTS);
+    Fixture::master(&format!("{LIBRARY}\n{requests}"))
         .with("Imports.js", "const { initStorage, paste, createRequest, MLArray, runWithOptions } = MASTER")
         .with("Merge.js", "/** @param {MergeAll|MergeVertically|Unknown[]} m */\nfunction merge(m) { return m }")
 }
@@ -39,13 +48,17 @@ fn libraries_become_typed_globals() {
     assert_eq!(names, ["p1.MASTER.js", "p1.globals.d.ts"]);
     let source = &files["p1.MASTER.js"];
     assert!(source.contains("var MASTER = (() => {\n"));
-    assert!(source.contains("return { MLArray, Manipulation, PasteFormat, PasteNormal, Storage, createRequest,"));
+    assert!(source.contains("return /** @type {const} */ ({ MLArray, Manipulation, PasteFormat, PasteNormal, Storage, createRequest,"));
     assert!(source.contains("@param {...((Schema.Request)|(Schema.Request)[]|(Schema.Request)[][])} array"));
+    // typedefs belong to the function around the library, so they are repeated outside of it
+    let outside = source.split_once("\n})()\n").unwrap().1;
+    assert!(outside.contains("/**\n * @typedef {{ name: string, order?: Ascending|Descending }} Options\n */\n"));
+    assert!(outside.contains("withLog?: boolean}} MLArrayOptions\n */\n") && !outside.contains("@template"));
+    assert!(source.contains("MLArrayOptions\n * */ /** @template T\n */\nclass MLArray"));
     let globals = &files["p1.globals.d.ts"];
     for line in [
         "type Storage = InstanceType<typeof MASTER.Storage>",
         "type MLArray<T = any> = InstanceType<typeof MASTER.MLArray<T>>",
-        "type Options = { \"name\"?: string; \"order\"?: Ascending | Descending }",
         "type PasteNormal = \"PASTE_NORMAL\"",
         "type MergeAll = \"MergeAll\"",
         "type Ascending = \"Ascending\"",
@@ -53,6 +66,104 @@ fn libraries_become_typed_globals() {
         assert!(globals.contains(line), "{line} in\n{globals}");
     }
     assert!(!globals.contains("Unknown") && !globals.contains("type string"));
+}
+
+/// The copy of a library, and `globals.d.ts`.
+fn generated(f: &Fixture) -> (String, String) {
+    let any = file("/project/A.js", "");
+    let mut files = generate(f.world(&any), "p1");
+    (files.remove("p1.MASTER.js").unwrap(), files.remove("p1.globals.d.ts").unwrap())
+}
+
+#[test]
+fn parameters_are_written_as_they_are_meant() {
+    for (code, wanted) in [
+        ("/** @param {string} a */ function f(...a) {}", "/** @param {...string} a */ function f(...a) {}"),
+        ("/** @param {A|B} a */ function f(...a) {}", "/** @param {...(A|B)} a */ function f(...a) {}"),
+        ("/** @param {A[]=} a */ function f(...a) { a.flat() }", "@param {...((A)|(A)[]|(A)[][])} a"),
+        ("/** @param {string} a */ function f(a, b, c = 1) {}", "f(a, b = /** @type {any} */ (undefined), c = 1) {}"),
+        ("/** @param {string} b */ const f = a => a", "f = (a = /** @type {any} */ (undefined)) => a"),
+        ("/** @param a\n * @param {A} b */ function f({ c }, d) {}", "f({ c } = /** @type {any} */ (undefined), d = "),
+    ] {
+        let (source, _) = generated(&Fixture::master(code));
+        assert!(source.contains(wanted), "{wanted} in\n{source}");
+    }
+    for code in [
+        "/** @param {string[]} a */ function f(...a) {}",
+        "/** @param {Array<string>} a */ function f(...a) {}",
+        "/** @param {...string} a */ function f(...a) {}",
+        "/** @param {*} a */ function f(...a) { a.flat() }",
+        "function f(a) {}",
+        "/** @type {function(string): void} */ const f = a => a",
+        "class A { /** @param x */ set b(x) {} }",
+    ] {
+        let (source, _) = generated(&Fixture::master(code));
+        assert!(source.contains(&format!("{{\n{code}\n")), "{source}");
+    }
+}
+
+#[test]
+fn unchanged_globals_are_constants() {
+    let code = "var A = 'a', B = 'b'\nvar C = 'c'\nvar D = 'd'\nvar E = 'e', F\nvar G = 'g'\nvar H = 'h'
+C += 1;\n[D] = [1]\nfunction f(A) { A = 1; if (!G) var I = 1 }";
+    let (source, _) = generated(&Fixture::master(code));
+    assert!(source.contains("{\nconst A = 'a', B = 'b'\nvar C = 'c'\nvar D = 'd'\nvar E = 'e', F\nconst G = 'g'\nconst H = 'h'\n"), "{source}");
+    let mut f = Fixture::master("");
+    let files = vec![file("/lib/a.js", "var A = 1, B = 2\nvar C = 1"), file("/lib/b.js", "B = 3\nvar C = 2")];
+    f.libraries = vec![std::rc::Rc::new(crate::model::Library::new("MASTER", files))];
+    let (source, _) = generated(&f);
+    assert!(source.contains("var A = 1, B = 2\nvar C = 1") && source.contains("var C = 2"));
+}
+
+#[test]
+fn additions_to_prototypes_are_declared_once() {
+    let code = "Array.prototype.last = function () {}\nArray.prototype.known = Array.prototype.other = 1
+Array.prototype.flat = 1\nMine.prototype.a = 1\nObject.prototype.asList = 1\nString.prototype.x += 1";
+    let f = Fixture::master(code)
+        .with("Own.js", "Array.prototype.last = 1\nMap.prototype.mine = 1")
+        .with("own.d.ts", "interface Array<T> { known(): T }");
+    let (_, globals) = generated(&f);
+    let found: Vec<&str> = globals.lines().skip(1).collect();
+    assert_eq!(
+        found,
+        [
+            "interface Array<T> { last(...args: any[]): any }",
+            "interface Array<T> { other(...args: any[]): any }",
+            "interface Map<K, V> { mine(...args: any[]): any }",
+            "interface Object { asList(...args: any[]): any }",
+        ]
+    );
+}
+
+#[test]
+fn types_the_project_declares_are_not_declared_again() {
+    let code = "class Storage {}\nclass Box {}\n/** @typedef {string} Name */\n/** @typedef {string} Other */";
+    let own = "class Storage {}\nfunction f() { class Box {} }\n/** @typedef {number} Name */";
+    let (source, globals) = generated(&Fixture::master(code).with("Own.js", own));
+    assert!(globals.contains("type Box =") && !globals.contains("type Storage ="));
+    let outside = source.split_once("\n})()\n").unwrap().1;
+    assert!(outside.contains("Other") && !outside.contains("Name"));
+}
+
+#[test]
+fn type_parameters_keep_what_they_are_limited_to() {
+    let code = "/**\n * @template {string|number} [K=string]\n * @template T the item\n */\nclass Table {}";
+    let (_, globals) = generated(&Fixture::master(code));
+    let wanted = "type Table<K extends string | number = string, T = any> = InstanceType<typeof MASTER.Table<K, T>>";
+    assert!(globals.contains(wanted), "{globals}");
+}
+
+#[test]
+fn array_methods_a_class_has_are_kept() {
+    let code = "/** @template T @extends Array<T> */\nclass List extends Array {\n  slice() {}\n  static map() {}\n}";
+    let (source, _) = generated(&Fixture::master(code));
+    assert_eq!(source.matches("slice()").count(), 1);
+    assert_eq!(source.matches("map()").count(), 2);
+    // without the item type nothing is known about the results
+    let (source, _) = generated(&Fixture::master("/** @template T */\nclass List extends Array {}"));
+    assert!(source.contains("class List extends Array {}\n"));
+    let (_, globals) = generated(&Fixture::master("").with("Own.js", code));
+    assert!(globals.contains("interface List<T> {\n  splice(") && globals.contains("\n  reverse(): List<T>\n"));
 }
 
 #[test]
@@ -103,12 +214,24 @@ fn the_types_of_the_plugin_have_the_newer_schemas() {
     );
 }
 
+const KIT_TYPES: &str = "interface Array<T> { declaredItem(): T }";
+
+const PROJECT: [(&str, &str); 2] = [
+    ("Own.js", include_str!("../../tests/typescript/Own.js")),
+    ("Lists.js", include_str!("../../tests/typescript/Lists.js")),
+];
+
 /// Writes the files to `$TYPINGS_OUT` for `tests/typescript.sh`.
 #[test]
 #[ignore = "run by tests/typescript.sh"]
 fn write_for_typescript() {
     let out = std::env::var("TYPINGS_OUT").expect("TYPINGS_OUT").replace('\\', "/");
-    let f = fixture();
+    let mut f = fixture();
+    let kit = vec![file("/kit/kit.js", include_str!("../../tests/typescript/library/kit.js")), file("/kit/kit.d.ts", KIT_TYPES)];
+    f.libraries.push(std::rc::Rc::new(crate::model::Library::new("KIT", kit)));
+    for (name, text) in PROJECT {
+        f = f.with(name, text);
+    }
     let any = file("/project/A.js", "");
     let mut files = Vec::new();
     for (name, text) in generate(f.world(&any), "p1") {

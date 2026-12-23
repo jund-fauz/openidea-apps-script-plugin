@@ -322,7 +322,7 @@ impl Library {
 
 /// The names statements declare, and those of the namespace of the library among them. What a
 /// `.d.ts` declares globally is `const LIBRARY: typeof globalThis`, not a member.
-fn declared_by(t: &Tree, statements: &[Id], library: &str, out: &mut Vec<Id>) {
+pub fn declared_by(t: &Tree, statements: &[Id], library: &str, out: &mut Vec<Id>) {
     for &statement in statements {
         match t.kind(statement) {
             Kind::Function { name, .. } | Kind::Class { name, .. } => out.extend(name),
