@@ -35,6 +35,8 @@ shows the `extends` line that adds the types to it. Versions before 0.8.0 made a
   other files of the project declare.
 - Problems with quick fixes: library names that aren't imported, and imports no file uses. Optimize Imports removes,
   merges and sorts them.
+- Type checking with the TypeScript compiler: open `.js` and `.gs` files are checked against their JSDoc, Google's
+  services, the libraries and the script's other files. Errors have TypeScript's codes, such as `TS2322`.
 - JSDoc string enums: in `{MergeAll|MergeVertically}` names nothing declares are strings, and names of string constants
   stand for their value. Values are completed and checked.
 - Rest parameters their function flattens (`items.flat()`) accept arrays; wrong items and unknown keys are reported, and
@@ -42,12 +44,18 @@ shows the `extends` line that adds the types to it. Versions before 0.8.0 made a
 - The spreadsheet and sheets `createRequest(...)` opens, above the function.
 - Go to Definition in the library's sources. They are checked like the project's own files.
 
-Each check can be switched off in Settings > Plugins > Apps Script Environment.
+Each check can be switched off in Settings > Plugins > Apps Script Environment. For type checking the setting is
+`type-check`: `off`, `on` (default) or `strict`, which also reports missing types and possible `null`.
+
+Type checking needs [Node.js](https://nodejs.org/en/download), the permission to run it, and the Apps Script types
+switched on. It uses the TypeScript that OpenIDEA installs for its JavaScript language server, or else the one in the
+project's `node_modules`.
 
 ## Permissions
 
 - `project.structure` (high risk) gives the types and libraries to the language server. It needs a trusted project.
 - `process:clasp` (optional, high risk) downloads the libraries `appsscript.json` names, and lists their versions.
+- `process:node` (optional, high risk) runs the type checker, one process per project.
 - `project.write` (optional, high risk) writes the library version you choose to `appsscript.json`.
 - `editor.write` (optional) runs Optimize Imports; `clipboard` (optional) copies the commands that set up clasp.
 
@@ -62,6 +70,7 @@ are in the plugin's own folder. An `extends` line points to that folder on this 
 
 ```bash
 cargo test
+node tests/checker.cjs [<typescript.js>]   # the type checker, in real Node.js; by default with OpenIDEA's TypeScript
 tests/typescript.sh <typescript package> [<@types/google-apps-script>]   # generated types, in real TypeScript
 python assets/bundle-types.py <@types/google-apps-script> [<version on JSR>]   # update the types; then change BUNDLED_NAME and BUNDLED_LABEL
 cargo test --release speed -- --ignored --nocapture

@@ -392,6 +392,8 @@ impl Main {
         for root in self.projects.keys().cloned().collect::<Vec<_>>() {
             let Some(checker) = self.checkers.get_mut(&root) else { continue };
             let found = checker.collect();
+            // after the last failure its errors go, and the plugin's own checks come back
+            let mut has_stopped = found.stopped.is_some();
             if let Some(reason) = found.stopped {
                 self.report_types(&reason, false);
             }
@@ -404,11 +406,16 @@ impl Main {
                 if is_denied || is_missing {
                     // trying again doesn't help until something changes
                     while checker.stop(e.to_string()).is_none() {}
+                    has_stopped = true;
                     let reason = if is_denied { "the plugin is not allowed to run Node.js" } else { "Node.js was not found" };
                     self.report_types(reason, true);
                 } else if let Some(reason) = checker.stop(e.to_string()) {
+                    has_stopped = true;
                     self.report_types(&reason, false);
                 }
+            }
+            if has_stopped {
+                self.check(&root);
             }
             if self.checkers.get(&root).is_some_and(Checker::is_waiting) {
                 let _ = host::schedule(TYPES, START_DELAY_MS);
