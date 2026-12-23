@@ -3,7 +3,7 @@
 //! everything: a missing report is better than a wrong one.
 
 use crate::ast::{FnKind, Id, Kind};
-use crate::jsdoc::{self, Props, Tag, TypeExpr};
+use crate::jsdoc::{self, Props, Tag, Template, TypeExpr};
 use crate::model::{Def, File, World, class_of, declared_value, function_of};
 
 const MAX_DEPTH: u32 = 8;
@@ -265,9 +265,9 @@ impl<'a> World<'a> {
         self.resolve_type(&expr, &Place { file, namespace: String::new(), templates: Vec::new() }, 0)
     }
 
-    pub fn class_templates(self, binding: Def<'a>) -> Vec<String> {
+    pub fn class_templates(self, binding: Def<'a>) -> Vec<Template> {
         let class = class_of(binding.tree(), binding.id);
-        class.map(|c| jsdoc::templates(&tags_of(binding.at(c)))).unwrap_or_default()
+        class.map(|c| jsdoc::type_parameters(&tags_of(binding.at(c)))).unwrap_or_default()
     }
 
     /// The name of the function's rest parameter, if the function flattens it.
