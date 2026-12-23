@@ -12,15 +12,17 @@
 | --- | --- | --- |
 | [0001](decisions/0001-arsitektur-port-openidea.md) | Arsitektur port, sumber kecerdasan JS/TS, dan tabel kesetaraan | Berlaku; sumber tipe dasar diubah oleh 0002, `jsconfig.json` dan sumber library oleh 0003, `jsconfig.json` dihapus oleh 0006 |
 | [0002](decisions/0002-tipe-dibawa-plugin.md) | Tipe Apps Script dibawa plugin | Berlaku; setting folder tipe dihapus oleh 0006 |
-| [0003](decisions/0003-versi-library-dan-sambungan-otomatis.md) | Versi library dari `appsscript.json`, dan tipe tersambung otomatis | Berlaku; sumber library diubah oleh 0005, `jsconfig.json` diganti oleh 0006 |
+| [0003](decisions/0003-versi-library-dan-sambungan-otomatis.md) | Versi library dari `appsscript.json`, dan tipe tersambung otomatis | Berlaku; sumber library diubah oleh 0005, `jsconfig.json` diganti oleh 0006, pengaturan dan Set Up clasp oleh 0009 |
 | [0004](decisions/0004-id-publisher-jund-fauz.md) | ID plugin memakai publisher `jund-fauz` | Berlaku |
-| [0005](decisions/0005-import-dari-appsscript-json.md) | Library diimpor dari `appsscript.json`, tanpa memilih folder | Berlaku |
+| [0005](decisions/0005-import-dari-appsscript-json.md) | Library diimpor dari `appsscript.json`, tanpa memilih folder | Berlaku; Enable diubah oleh 0010 |
 | [0006](decisions/0006-library-skrip-lewat-api.md) | Tipe dan library lewat API library skrip, tanpa `jsconfig.json` | Berlaku |
 | [0007](decisions/0007-schema-dari-paket-jsr.md) | Tipe bawaan ditambah schema dari `@jund-fauz/google-apps-script-types` | Berlaku |
 | [0008](decisions/0008-cek-tipe-dengan-compiler-typescript.md) | Cek tipe dengan compiler TypeScript di proses Node.js | Berlaku |
+| [0009](decisions/0009-dialog-halaman-web.md) | Pengaturan, library, dan Set Up clasp menjadi dialog halaman web | Berlaku |
+| [0010](decisions/0010-enable-mengikuti-auto-enable.md) | Enable mengikuti pilihan otomatis, dan versi lama dipakai sampai yang baru ada | Berlaku |
 
 ## Jurnal
 
-- [2026-12-23](journal/2026-12-23.md): import dari `appsscript.json`, 0.6.0; ikon plugin, 0.7.0; tanpa `jsconfig.json`, 0.8.0; schema dari paket JSR, 0.9.0; cek tipe dengan compiler TypeScript, 0.10.0
+- [2026-12-23](journal/2026-12-23.md): import dari `appsscript.json`, 0.6.0; ikon plugin, 0.7.0; tanpa `jsconfig.json`, 0.8.0; schema dari paket JSR, 0.9.0; cek tipe dengan compiler TypeScript, 0.10.0; dialog, perilaku dan tipe seperti plugin WebStorm, 0.11.0
 - [2026-12-22](journal/2026-12-22.md): versi library, sambungan otomatis, 0.3.0; ID baru, 0.4.0; siap registry, 0.5.0
 - [2026-12-21](journal/2026-12-21.md): port pertama, 0.1.0; tipe dibawa plugin, 0.2.0

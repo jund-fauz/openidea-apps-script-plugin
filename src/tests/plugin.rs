@@ -1370,7 +1370,7 @@ fn the_environment_is_switched_in_the_settings() {
     // the changes are saved first
     assert_eq!(stored()[0].name, "MAIN");
     assert_eq!(answer["dialog"]["project"]["enabled"], false);
-    assert_eq!(host.status_items()["environment"].text, "GAS: OFF");
+    assert_eq!(status(&host).text, "GAS: OFF");
     let answer = sent(&mut main, &host, "settings", "toggle", json!({ "rows": answer["dialog"]["rows"] }));
     assert_eq!(answer["dialog"]["project"]["active"], 2);
     assert_eq!(host.status_items()["environment"].text, "GAS: ON (2)");

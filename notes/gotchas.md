@@ -27,3 +27,11 @@
 ## JSDoc
 
 - `{A|B}` bukan enum: nama satu huruf besar (boleh diikuti satu angka) dianggap parameter tipe, sama seperti plugin asli.
+
+## Host OpenIDEA (0.11.0)
+
+- **`project.write_file` gagal dengan `Invalid` pada dokumen yang belum disimpan.** Pakai edit dokumen. Edit di belakang layar (`apply_document_edits`) tidak masuk riwayat undo; `ctx.editor().apply_edits` masuk. Plugin tidak bisa menyimpan dokumen.
+- **Id timer unik per plugin, bukan per jendela.** Menjadwalkan id yang sama dari jendela lain menggantikannya.
+- **Ikon item status bar tidak bisa diganti saat jalan.** Deklarasikan satu item per keadaan dan sembunyikan yang lain. Menunya paling banyak 64 entri.
+- **Event view hanya punya 5 detik.** Pekerjaan lama butuh `begin_task` atau timer.
+- **Teks yang bersebelahan di grid CSS menyatu jadi satu sel.** Bungkus dengan `span`.

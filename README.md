@@ -7,18 +7,20 @@ Google Apps Script support, switched on per project. The counterpart of the JetB
 ## Use
 
 1. Install [clasp](https://github.com/google/clasp) 3 or newer, log in, and allow the plugin to run it.
-   **Tools > Set Up clasp...** lists what is missing.
-2. **Tools > Enable Apps Script Environment**, or click `GAS` in the status bar. The JavaScript
+   **Tools > Apps Script Environment > Set Up clasp...** shows what is missing, and stays open while you follow its steps.
+2. **Tools > Apps Script Environment > Enable Apps Script Environment**, or click `GAS` in the status bar. The JavaScript
    language server then knows Apps Script, the libraries' types and the globals of other files. The menu switches the
    Apps Script types and each library on their own.
 
 The libraries in `appsscript.json` are imported by themselves, under the names your scripts call them: the version it
 names, or the latest code (HEAD), which is downloaded again in every session. **Import Libraries from appsscript.json**
 downloads the latest code now, and brings back libraries you removed or switched off. **Change Library Version...** picks
-another version, or HEAD, and writes it to `appsscript.json`.
+another version, or HEAD, and writes it to `appsscript.json`. The old version is used until the new one is downloaded.
+Libraries set to **Don't Enable Automatically** stay off when the environment is switched on.
 
-To use a library's local files while it is on HEAD, or its `.d.ts` files, attach its folder in **Configure Apps Script
-Environment...**. Plugins can only read files of open projects, so open that folder as a project once; a copy is kept.
+**Configure Apps Script Environment...** (also a button in Settings > Plugins > Apps Script Environment) shows the
+project's status and a table of the libraries. Add, edit, import or remove them there; nothing is saved before OK. To
+use a library's local files while it is on HEAD, or its `.d.ts` files, choose **Edit...** and attach its folder. Plugins can only read files of open projects, so open that folder as a project once; a copy is kept.
 
 The Apps Script types come with the plugin: `@types/google-apps-script`, with the newer Sheets and Drive schemas and
 fields of [`@jund-fauz/google-apps-script-types`](https://jsr.io/@jund-fauz/google-apps-script-types) added; a copy in the project's `node_modules` is used instead if there is
@@ -34,17 +36,21 @@ shows the `extends` line that adds the types to it. Versions before 0.8.0 made a
 - Completion of library names, which adds or extends `const { name } = MASTER`; of `MASTER.` members; and of names
   other files of the project declare.
 - Problems with quick fixes: library names that aren't imported, and imports no file uses. Optimize Imports removes,
-  merges and sorts them.
+  merges and sorts them; **Add all missing imports** adds what is missing, also in Code Cleanup.
+- Hover on library names that aren't imported yet.
+- Problems of files that aren't open too, except those of the TypeScript compiler.
+- `// noinspection AppsScriptMissingLibraryImport` (or `AppsScriptJSDocStringEnum`, `AppsScriptFlattenedRest`, `ALL`)
+  hides the plugin's own problems in the statement below it, or in the whole file at its top, followed by an empty line.
 - Type checking with the TypeScript compiler: open `.js` and `.gs` files are checked against their JSDoc, Google's
   services, the libraries and the script's other files. Errors have TypeScript's codes, such as `TS2322`.
 - JSDoc string enums: in `{MergeAll|MergeVertically}` names nothing declares are strings, and names of string constants
   stand for their value. Values are completed and checked.
 - Rest parameters their function flattens (`items.flat()`) accept arrays; wrong items and unknown keys are reported, and
   keys completed.
-- The spreadsheet and sheets `createRequest(...)` opens, above the function.
+- The spreadsheet and sheets `createRequest(...)` opens, above the function. A click lists all of them.
 - Go to Definition in the library's sources. They are checked like the project's own files.
 
-Each check can be switched off in Settings > Plugins > Apps Script Environment. For type checking the setting is
+Each check can be switched off in Settings > Plugins > Apps Script Environment > Checks and Hints. For type checking the setting is
 `type-check`: `off`, `on` (default) or `strict`, which also reports missing types and possible `null`.
 
 Type checking needs [Node.js](https://nodejs.org/en/download), the permission to run it, and the Apps Script types
