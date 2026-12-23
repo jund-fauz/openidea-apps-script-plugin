@@ -5,15 +5,19 @@ Google Apps Script support, switched on per project. The counterpart of the JetB
 
 ## Use
 
-1. **Tools > Import Apps Script Library...**: give the library the name your scripts call it (`MASTER`) and choose the
-   folder or file with its sources. Plugins can only read files of open projects, so open the library as a project
-   once. A copy is kept for when it can't be read.
+1. Install [clasp](https://github.com/google/clasp) 3 or newer, log in, and allow the plugin to run it.
+   **Tools > Set Up clasp...** lists what is missing.
 2. **Tools > Enable Apps Script Environment**, or click `GAS` in the status bar. This also creates `jsconfig.json`, so
    that the JavaScript language server knows Apps Script, the libraries' types and the globals of other files. The menu
    switches the Apps Script types and each library on their own.
-3. If `appsscript.json` names a version of a library, that version is downloaded with [clasp](https://github.com/google/clasp)
-   3 or newer and used in place of the library's own files. **Set Up clasp...** lists what is missing.
-   **Change Library Version...** picks another version, or HEAD, and writes it to `appsscript.json`.
+
+The libraries in `appsscript.json` are imported by themselves, under the names your scripts call them: the version it
+names, or the latest code (HEAD), which is downloaded again in every session. **Import Libraries from appsscript.json**
+downloads the latest code now, and brings back libraries you removed or switched off. **Change Library Version...** picks
+another version, or HEAD, and writes it to `appsscript.json`.
+
+To use a library's local files while it is on HEAD, or its `.d.ts` files, attach its folder in **Configure Apps Script
+Environment...**. Plugins can only read files of open projects, so open that folder as a project once; a copy is kept.
 
 The Apps Script types come with the plugin; a copy in the project's `node_modules`, or a folder set in Settings >
 Plugins, is used instead if there is one.
@@ -37,7 +41,7 @@ Each check can be switched off in Settings > Plugins > Apps Script Environment.
 
 ## Permissions
 
-- `process:clasp` (optional, high risk) lists the versions of a library, and downloads the one `appsscript.json` names.
+- `process:clasp` (optional, high risk) downloads the libraries `appsscript.json` names, and lists their versions.
 - `project.write` (optional, high risk) writes the two files below.
 - `editor.write` (optional) runs Optimize Imports; `clipboard` (optional) copies the commands that set up clasp.
 

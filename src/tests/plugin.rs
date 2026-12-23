@@ -42,13 +42,22 @@ fn event(main: &mut Main, host: &MockHost, event: Event) {
     main.handle_events(&[event], &host.invocation());
 }
 
-/// Imports MASTER and enables the environment.
-fn enabled(host: &MockHost) -> Main {
-    let mut main = Main::default();
-    for answer in ["MASTER", "folder", LIB] {
+/// Attaches a folder to a library that is already configured, with the given answers.
+fn attach(main: &mut Main, host: &MockHost, name: &str, folder: &str) {
+    for answer in [name, "add", "folder", folder] {
         host.answer_next_prompt(Some(&[answer]));
     }
-    run(&mut main, host, "import-library", None);
+    run(main, host, "configure", None);
+}
+
+fn configured(json: &str) {
+    openidea_plugin::host::storage::set("libraries", json).unwrap();
+}
+
+/// Enables the environment with MASTER, which has its files attached.
+fn enabled(host: &MockHost) -> Main {
+    let mut main = Main::default();
+    configured(&format!(r#"[{{"name":"MASTER","paths":["{LIB}"],"auto_enable":true}}]"#));
     run(&mut main, host, "enable", None);
     main
 }
@@ -199,10 +208,8 @@ fn library_changes_are_noticed_and_a_closed_library_uses_its_copy() {
 fn a_library_outside_open_projects_can_be_opened() {
     let host = host();
     let mut main = Main::default();
-    for answer in ["OTHER", "folder", "D:/elsewhere/lib"] {
-        host.answer_next_prompt(Some(&[answer]));
-    }
-    run(&mut main, &host, "import-library", None);
+    configured(r#"[{"name":"OTHER"}]"#);
+    attach(&mut main, &host, "OTHER", "D:/elsewhere/lib");
     assert!(said(&host, "Apps Script library OTHER", "is not in an open project."));
     let action = host.notifications_with_actions().last().unwrap().actions[0].clone();
     run(&mut main, &host, &action.command, action.argument.as_deref());
@@ -298,8 +305,7 @@ fn types_come_with_the_plugin() {
     let mut main = Main::default();
     run(&mut main, &host, "enable", None);
     assert!(titles(&host).iter().all(|(level, ..)| *level == NotificationLevel::Info));
-    // without a library, importing one is the next step
-    assert_eq!(host.notifications_with_actions().last().unwrap().actions[0].command, "import-library");
+    assert!(said(&host, "Apps Script Environment Enabled", "Libraries are imported once appsscript.json lists them."));
     let base = base_path(&host);
     let name = crate::typings::BUNDLED_NAME;
     assert!(json(&generated(&base))["files"].as_array().unwrap().iter().any(|f| f == name));
@@ -354,10 +360,8 @@ fn a_library_in_an_allowed_folder_needs_no_open_project() {
     host.add_external_file("/shared/lib/src/Code.js", "function remote() {}");
     host.add_external_file("/shared/lib/node_modules/x.js", "function hidden() {}");
     let mut main = Main::default();
-    for answer in ["REMOTE", "folder", "/shared/lib"] {
-        host.answer_next_prompt(Some(&[answer]));
-    }
-    run(&mut main, &host, "import-library", None);
+    configured(r#"[{"name":"REMOTE","auto_enable":true}]"#);
+    attach(&mut main, &host, "REMOTE", "/shared/lib");
     assert!(said(&host, "Apps Script library REMOTE", "1 functions, classes and constants are available."));
     run(&mut main, &host, "enable", None);
     let path = open(&mut main, &host, "Kode.js", "later()");
@@ -469,7 +473,7 @@ fn a_changed_manifest_is_noticed() {
 }
 
 #[test]
-fn a_failed_download_is_reported_once_and_uses_the_own_files() {
+fn a_failed_download_is_reported_once_and_uses_the_attached_files() {
     let host = host();
     with_clasp(&host);
     host.on_process("clasp", |_, _| {
@@ -479,7 +483,7 @@ fn a_failed_download_is_reported_once_and_uses_the_own_files() {
     download(&mut main, &host);
     let count = |h: &MockHost| h.notifications_with_actions().len();
     let shown = host.notifications_with_actions().last().unwrap().clone();
-    assert!(shown.notification.body.starts_with("MASTER v57: clasp is not logged in. The library's own files"));
+    assert!(shown.notification.body.starts_with("MASTER v57: clasp is not logged in. Until it can be downloaded"));
     assert_eq!(shown.actions.iter().map(|a| a.command.as_str()).collect::<Vec<_>>(), ["set-up-clasp", "retry-versions"]);
     let path = open(&mut main, &host, "Kode.js", "response()");
     assert_eq!(host.diagnostics()[&path].len(), 1);
@@ -489,4 +493,124 @@ fn a_failed_download_is_reported_once_and_uses_the_own_files() {
     run(&mut main, &host, "retry-versions", None);
     download(&mut main, &host);
     assert_eq!(count(&host), before + 1);
+}
+
+// Libraries that only appsscript.json names
+
+const MASTER_ONLY: &str = "@types/google-apps-script, MASTER";
+
+fn head_manifest() -> String {
+    MANIFEST.replace("false", "true")
+}
+
+fn change_manifest(main: &mut Main, host: &MockHost, text: &str) {
+    host.add_file("appsscript.json", text);
+    let data = format!(r#"{{"project":"{ROOT}","created":[],"modified":["{ROOT}/appsscript.json"],"removed":[]}}"#);
+    event(main, host, Event::from_other("files-changed".into(), data));
+}
+
+fn active(host: &MockHost) -> String {
+    let tooltip = host.status_items()["environment"].tooltip.clone().unwrap();
+    tooltip.split_once("Active: ").map(|(_, names)| names.to_owned()).unwrap_or_default()
+}
+
+fn messages(host: &MockHost, path: &str) -> Vec<String> {
+    host.diagnostics().get(path).into_iter().flatten().map(|d| d.message.clone()).collect()
+}
+
+#[test]
+fn enabling_imports_the_libraries_of_the_manifest() {
+    let host = host();
+    with_clasp(&host);
+    let mut main = Main::default();
+    run(&mut main, &host, "enable", None);
+    assert_eq!(active(&host), MASTER_ONLY);
+    download(&mut main, &host);
+    assert_eq!(active(&host), format!("{MASTER_ONLY} v57"));
+    let path = open(&mut main, &host, "Kode.js", "only57()");
+    assert_eq!(messages(&host, &path), ["Function 'only57' is not imported from library MASTER"]);
+}
+
+#[test]
+fn the_latest_code_is_downloaded_once_per_session_and_on_import() {
+    let host = host();
+    with_clasp(&host);
+    host.add_file("appsscript.json", &head_manifest());
+    let code = format!("{PLUGIN_DIR}/versions/1abc_D-e/head/Code.js");
+    host.add_external_file(&code, "function first() {}");
+    let mut main = Main::default();
+    run(&mut main, &host, "import-library", None);
+    assert!(said(&host, "Apps Script Libraries Imported", "From appsscript.json: MASTER."));
+    assert!(menu_has(&host, "MASTER (HEAD, not loaded)"));
+    download(&mut main, &host);
+    assert!(menu_has(&host, "✓ MASTER (HEAD)"));
+    let args = host.process_runs().last().unwrap().args.clone();
+    assert!(args.contains(&"--deleteUnusedFiles".to_owned()) && !args.contains(&"--versionNumber".to_owned()), "{args:?}");
+    let path = open(&mut main, &host, "Kode.js", "first()\nsecond()");
+    assert_eq!(messages(&host, &path), ["Function 'first' is not imported from library MASTER"]);
+
+    host.add_external_file(&code, "function second() {}");
+    let runs = host.process_runs().len();
+    event(&mut main, &host, Event::Timer("versions".into()));
+    assert_eq!(host.process_runs().len(), runs);
+    run(&mut main, &host, "import-library", None);
+    download(&mut main, &host);
+    assert_eq!(messages(&host, &path), ["Function 'second' is not imported from library MASTER"]);
+
+    // the next session starts with the copy, and renews it
+    let mut main = Main::default();
+    event(&mut main, &host, Event::EditorFocused(Some(path.clone())));
+    assert_eq!(messages(&host, &path), ["Function 'second' is not imported from library MASTER"]);
+    let runs = host.process_runs().len();
+    download(&mut main, &host);
+    assert_eq!(host.process_runs().len(), runs + 1);
+}
+
+#[test]
+fn imported_libraries_follow_the_manifest() {
+    let host = host();
+    with_clasp(&host);
+    let mut main = Main::default();
+    run(&mut main, &host, "enable", None);
+    // switched off, it stays off when the manifest changes
+    run(&mut main, &host, "toggle-library", Some("MASTER"));
+    change_manifest(&mut main, &host, &MANIFEST.replace("57", "58"));
+    assert_eq!(active(&host), "@types/google-apps-script");
+    run(&mut main, &host, "import-library", None);
+    assert_eq!(active(&host), MASTER_ONLY);
+    // broken while it is edited
+    change_manifest(&mut main, &host, "{ \"dependencies\": ");
+    assert_eq!(active(&host), MASTER_ONLY);
+    change_manifest(&mut main, &host, "{}");
+    assert_eq!(active(&host), "@types/google-apps-script");
+    change_manifest(&mut main, &host, MANIFEST);
+    assert_eq!(active(&host), MASTER_ONLY);
+}
+
+#[test]
+fn a_removed_library_stays_away_until_it_is_imported() {
+    let host = host();
+    with_clasp(&host);
+    let mut main = Main::default();
+    run(&mut main, &host, "enable", None);
+    for answer in ["MASTER", "remove", "true"] {
+        host.answer_next_prompt(Some(&[answer]));
+    }
+    run(&mut main, &host, "configure", None);
+    change_manifest(&mut main, &host, &MANIFEST.replace("57", "58"));
+    assert_eq!(active(&host), "@types/google-apps-script");
+    assert_eq!(host.storage()["libraries"], "[]");
+    run(&mut main, &host, "import-library", None);
+    assert_eq!(active(&host), MASTER_ONLY);
+}
+
+#[test]
+fn importing_needs_a_manifest_with_libraries() {
+    let host = host();
+    let mut main = Main::default();
+    run(&mut main, &host, "import-library", None);
+    assert!(said(&host, "Apps Script", "has no appsscript.json"));
+    host.add_file("appsscript.json", "{}");
+    run(&mut main, &host, "import-library", None);
+    assert!(said(&host, "Apps Script", "lists no libraries"));
 }

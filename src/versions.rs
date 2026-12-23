@@ -1,5 +1,6 @@
-//! The library versions `appsscript.json` names. A version is downloaded once with clasp to the
-//! plugin's folder, and shared by all projects: a version in Apps Script never changes.
+//! The libraries `appsscript.json` names, downloaded with clasp to the plugin's folder and shared
+//! by all projects. A version in Apps Script never changes, so it is downloaded once; the latest
+//! code (HEAD, `None`) is downloaded again in every session.
 
 use openidea_plugin::host::Command;
 use openidea_plugin::{Error, Project, host};
@@ -72,6 +73,11 @@ fn string(value: &Value, key: &str) -> Option<String> {
 /// Also keeps a script id out of paths and command lines unless it looks like one.
 fn is_script_id(id: &str) -> bool {
     !id.starts_with('-') && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// Whether the text is JSON at all, which it may not be while it is edited.
+pub fn is_valid(text: &str) -> bool {
+    serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')).is_ok()
 }
 
 pub fn parse(text: &str) -> Vec<Dependency> {
@@ -229,35 +235,43 @@ struct Snapshot {
     files: Sources,
 }
 
-/// Written when a download is complete, so one that was cut off is never used.
-fn snapshot_path(script_id: &str, version: u32) -> Option<String> {
-    Some(format!("{}/version.{script_id}.{version}.json", slashes(&host::fs::plugin_dir().ok()?)))
+fn tag(version: Option<u32>) -> String {
+    version.map_or_else(|| "head".into(), |v| v.to_string())
 }
 
-pub fn is_downloaded(script_id: &str, version: u32) -> bool {
+/// Written when a download is complete, so one that was cut off is never used.
+fn snapshot_path(script_id: &str, version: Option<u32>) -> Option<String> {
+    Some(format!("{}/version.{script_id}.{}.json", slashes(&host::fs::plugin_dir().ok()?), tag(version)))
+}
+
+pub fn is_downloaded(script_id: &str, version: Option<u32>) -> bool {
     snapshot_path(script_id, version).is_some_and(|p| host::fs::stat(&p).is_ok())
 }
 
 /// The scripts of a downloaded version.
-pub fn read(script_id: &str, version: u32) -> Option<Sources> {
+pub fn read(script_id: &str, version: Option<u32>) -> Option<Sources> {
     let text = host::fs::read_file(&snapshot_path(script_id, version)?).ok()?;
     serde_json::from_str::<Snapshot>(&text).ok().map(|s| s.files)
 }
 
-/// Downloads a version unless it already is.
-pub fn download(project: &Project, script_id: &str, version: u32) -> Result<(), Problem> {
-    if is_downloaded(script_id, version) {
-        return Ok(());
-    }
+/// Downloads a version, or the latest code in place of what was there.
+pub fn download(project: &Project, script_id: &str, version: Option<u32>) -> Result<(), Problem> {
     let failed = |e: Error| Problem::Failed(format!("cannot save the library: {e}"));
     let folder = slashes(&host::fs::plugin_dir().map_err(failed)?);
     // Processes run in the project, so clasp is told where to write by a project file of its own.
     // It makes the folders, which a plugin can't.
-    let target = format!("versions/{script_id}/{version}");
-    let config = format!("{folder}/clasp.{script_id}.{version}.json");
+    let tag = tag(version);
+    let target = format!("versions/{script_id}/{tag}");
+    let config = format!("{folder}/clasp.{script_id}.{tag}.json");
     let text = json!({ "scriptId": script_id, "rootDir": target }).to_string();
     host::fs::write_file(&config, &text).map_err(failed)?;
-    run(project, &["-P", &config, "pull", "--versionNumber", &version.to_string(), "--json"])?;
+    let mut args = vec!["-P", &config, "pull", "--json"];
+    match version {
+        Some(_) => args.extend(["--versionNumber", &tag]),
+        // files that are gone from the library must not stay from the last download
+        None => args.extend(["--deleteUnusedFiles", "--force"]),
+    }
+    run(project, &args)?;
     let mut files = env::read_folder(&format!("{folder}/{target}")).map_err(failed)?;
     files.retain(|(path, _)| env::is_script(path));
     if files.is_empty() {

@@ -1,7 +1,7 @@
 //! What is configured: the libraries, and which of them each project uses. Kept in the plugin's
-//! storage. The library sources are read from the project they are in, and copied to the
-//! plugin's folder, so that they still work while that project is closed. A folder the user
-//! allowed the plugin to read (`fs.read`) needs no open project.
+//! storage. Libraries come from `appsscript.json` and are downloaded with clasp (see `versions`).
+//! Files and folders attached to a library are read from the project they are in, and copied to
+//! the plugin's folder, so that they still work while that project is closed.
 
 use std::rc::Rc;
 
@@ -29,7 +29,7 @@ const BASE_INDEX: &str = "node_modules/@types/google-apps-script/index.d.ts";
 #[serde(default)]
 pub struct LibraryConfig {
     pub name: String,
-    /// Files and folders, absolute, with `/`.
+    /// Attached files and folders, absolute, with `/`. None for a library that only clasp has.
     pub paths: Vec<String>,
     pub auto_enable: bool,
     pub doc_urls: Vec<String>,
@@ -48,9 +48,28 @@ pub struct ProjectConfig {
     pub active: Vec<String>,
     /// The project's `jsconfig.json` extends the generated one, which has to stay up to date.
     pub typed: bool,
+    /// Names already imported from `appsscript.json`, so that one switched off stays off.
+    pub imported: Vec<String>,
 }
 
 impl ProjectConfig {
+    /// Follows the libraries of `appsscript.json`: new ones are switched on, and gone ones off
+    /// unless they have files of their own. True if anything changed.
+    pub fn import(&mut self, listed: &[&str], libraries: &[LibraryConfig]) -> bool {
+        let before = self.clone();
+        let (base, mut active) = (self.has_base(), std::mem::take(&mut self.active));
+        let has_files = |name: &String| libraries.iter().any(|l| l.name == *name && !l.paths.is_empty());
+        active.retain(|n| listed.contains(&n.as_str()) || !before.imported.contains(n) || has_files(n));
+        for name in listed.iter().filter(|n| before.imported.iter().all(|i| i != *n)) {
+            if active.iter().all(|a| a != name) {
+                active.push((*name).to_owned());
+            }
+        }
+        self.imported = listed.iter().map(|n| (*n).to_owned()).collect();
+        self.switch(base, active);
+        *self != before
+    }
+
     /// The environment is on while anything of it is.
     pub fn switch(&mut self, base: bool, active: Vec<String>) {
         self.enabled = base || !active.is_empty();
@@ -221,6 +240,15 @@ fn read_path(path: &str) -> Result<Sources, Error> {
     Ok(found.into_iter().filter_map(read).collect())
 }
 
+/// Whether all attached files of a library can be read now.
+pub fn has_readable_files(config: &LibraryConfig) -> bool {
+    let is_readable = |path: &String| match host::project_of(path) {
+        Some(project) => project.exists(path).unwrap_or(false),
+        None => host::fs::stat(path).is_ok(),
+    };
+    !config.paths.is_empty() && config.paths.iter().all(is_readable)
+}
+
 /// The library's own files as they are now, or else the copy of them, and the path that can't be
 /// read.
 fn own_sources(config: &LibraryConfig) -> (Sources, Option<String>) {
@@ -244,11 +272,11 @@ fn own_sources(config: &LibraryConfig) -> (Sources, Option<String>) {
     (snapshot.files, None)
 }
 
-/// The library with its own files, and the path that can't be read. With the files of a `version`
+/// The library with its own files, and the path that can't be read. With `downloaded` files
 /// it has those, and its own `.d.ts` files: Apps Script doesn't store them.
-pub fn read_library(config: &LibraryConfig, version: Option<Sources>) -> (Library, Option<String>) {
+pub fn read_library(config: &LibraryConfig, downloaded: Option<Sources>) -> (Library, Option<String>) {
     let (own, unreadable) = own_sources(config);
-    let sources = match version {
+    let sources = match downloaded {
         None => own,
         Some(mut files) => {
             let parent = |path: &str| path.rsplit_once('/').map(|(p, _)| p.to_owned()).unwrap_or_default();
