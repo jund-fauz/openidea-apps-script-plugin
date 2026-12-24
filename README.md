@@ -16,10 +16,14 @@ The libraries in `appsscript.json` are imported by themselves, under the names y
 names, or the latest code (HEAD), which is downloaded again in every session. **Import Libraries from appsscript.json**
 downloads the latest code now, and brings back libraries you removed or switched off. **Change Library Version...** picks
 another version, or HEAD, and writes it to `appsscript.json`. The old version is used until the new one is downloaded.
-Libraries set to **Don't Enable Automatically** stay off when the environment is switched on.
+
+Switching on a library that `appsscript.json` doesn't list adds it there: choose the version, or HEAD. The script ID comes
+from your other projects, or the `.clasp.json` of the library's attached folder; else the plugin asks for it. Switching a
+library off leaves `appsscript.json` as it is. Libraries set to **Don't Enable Automatically** stay off when the environment is switched on.
 
 **Configure Apps Script Environment...** (also a button in Settings > Plugins > Apps Script Environment) shows the
-project's status and a table of the libraries. Add, edit, import or remove them there; nothing is saved before OK or
+project's status and a table of the libraries. Tick **Active in Project** to use a library, and choose its version with
+**Version...**. Add, edit, import or remove them there; nothing is saved before OK or
 **Apply**. Files and folders of open projects can be attached several at a time. To
 use a library's local files while it is on HEAD, or its `.d.ts` files, choose **Edit...** and attach its folder. Plugins can only read files of open projects, so open that folder as a project once; a copy is kept.
 
@@ -65,14 +69,14 @@ project's `node_modules`.
 - `project.structure` (high risk) gives the types and libraries to the language server. It needs a trusted project.
 - `process:clasp` (optional, high risk) downloads the libraries `appsscript.json` names, and lists their versions.
 - `process:node` (optional, high risk) runs the type checker, one process per project.
-- `project.write` (optional, high risk) writes the library version you choose to `appsscript.json`.
+- `project.write` (optional, high risk) writes the libraries you switch on, and the versions you choose, to `appsscript.json`.
 - `editor.write` (optional) runs Optimize Imports; `clipboard` (optional) copies the commands that set up clasp.
 
 The plugin itself makes no network requests.
 
 ## What it writes
 
-In the project, only the version you choose in `appsscript.json`. Generated files, library copies and downloaded versions
+In the project, only the libraries you switch on and the versions you choose, in `appsscript.json`. Generated files, library copies and downloaded versions
 are in the plugin's own folder. An `extends` line points to that folder on this computer: don't commit it.
 
 ## Development

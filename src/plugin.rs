@@ -924,56 +924,135 @@ impl Main {
                 library.clone()
             }
         };
-        let name = &library.name;
-        let found = {
-            let _task = host::begin_task(&format!("Reading versions of {name}"), false);
-            versions::list(project, &library.script_id)
+        let retry = NotificationAction::new("Retry", "change-version").argument(&library.name);
+        let Some(found) = list_versions(project, &library, retry) else { return Ok(()) };
+        let version = match pick_version(&library.name, &found, Some(library.version), false)? {
+            Some(Picked::Version(version)) if version != library.version => version,
+            _ => return Ok(()),
         };
-        let found = match found {
-            Ok(found) => found,
-            Err(problem) => {
-                let body = format!("Cannot list the versions of {name}: {}.", problem.text());
-                let retry = NotificationAction::new("Retry", "change-version").argument(name);
-                notify_problem(project, &body, problem.needs_setup(), retry);
-                return Ok(());
-            }
-        };
-        let marks = |marks: &[(&str, bool)]| {
-            let on: Vec<&str> = marks.iter().filter(|(_, on)| *on).map(|(m, _)| *m).collect();
-            if on.is_empty() { String::new() } else { format!("  ({})", on.join(", ")) }
-        };
-        let head = format!("HEAD, the latest code{}", marks(&[("current", library.version.is_none())]));
-        let mut items = vec![item("0", &head)];
-        items.extend(found.iter().enumerate().map(|(i, v)| PickItem {
-            key: v.number.to_string(),
-            label: format!("{}{}", v.number, marks(&[("current", library.version == Some(v.number)), ("latest", i == 0)])),
-            description: Some(v.description.clone()).filter(|d| !d.trim().is_empty()),
-        }));
-        let Some(picked) = host::pick(&format!("{name} Version in appsscript.json"), &items)? else { return Ok(()) };
-        let version = picked.parse().ok().filter(|v| *v > 0);
-        if version == library.version {
-            return Ok(());
+        if self.write_libraries(project, ctx, &[Dependency { version, ..library }])? {
+            self.load(project)?;
+            request_versions();
+            self.show_status(project);
         }
+        Ok(())
+    }
+
+    /// Puts libraries in `appsscript.json` on these versions, and adds those it doesn't list. False
+    /// if the plugin may not, which the user is told.
+    fn write_libraries(&self, project: &Project, ctx: &Invocation, libraries: &[Dependency]) -> Result<bool, Error> {
         // read again: the dialogs may have been open for a while
-        let changed = versions::read_manifest(project)
-            .and_then(|(path, text)| Some((path, versions::with_version(&text, name, version)?)));
-        let Some((path, text)) = changed else {
-            return Err(Error::Invalid(format!("The entry of {name} in appsscript.json could not be changed.")));
-        };
+        let (path, old) = read_valid_manifest(project)?;
+        let mut text = old.clone();
+        for library in libraries {
+            let listed = versions::parse(&text);
+            let changed = if listed.iter().any(|d| d.name == library.name) {
+                versions::with_version(&text, &library.name, library.version)
+            } else {
+                if let Some(other) = listed.iter().find(|d| d.script_id == library.script_id) {
+                    return Err(Error::Invalid(format!("{path} already lists this library, as {}.", other.name)));
+                }
+                versions::with_library(&text, library)
+            };
+            text = changed.ok_or_else(|| {
+                Error::Invalid(format!("The entry of {} in appsscript.json could not be changed.", library.name))
+            })?;
+        }
+        if text == old {
+            return Ok(true);
+        }
         match write_manifest(project, ctx, &path, &text) {
-            Ok(()) => {}
+            Ok(()) => Ok(true),
             Err(Error::Denied(_)) => {
                 let actions = [NotificationAction::new("Permissions", "show-permissions")];
-                let body = "Allow the plugin to write project files and to edit open files to change appsscript.json.";
-                warn(VERSIONS_TITLE, body, &actions);
-                return Ok(());
+                warn(VERSIONS_TITLE, MAY_NOT_WRITE, &actions);
+                Ok(false)
             }
-            Err(e) => return Err(e),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Switches a library on or off for the user. One that `appsscript.json` doesn't list is added to
+    /// it, on the version the user chooses.
+    fn toggle_library(&mut self, project: &Project, ctx: &Invocation, name: &str) -> Result<(), Error> {
+        let root = root_of(project)?;
+        let is_active = env::project_config(&root).active.iter().any(|n| n == name);
+        if is_active || versions::read_manifest(project).is_none() {
+            return self.toggle(project, Some(name));
+        }
+        let (path, text) = read_valid_manifest(project)?;
+        if versions::parse(&text).iter().any(|d| d.name == name) {
+            return self.toggle(project, Some(name));
+        }
+        let library = match self.choose_library(project, name, name)? {
+            None => return Ok(()),
+            Some(Choice::OnlyHere) => return self.toggle(project, Some(name)),
+            Some(Choice::Listed(library)) => library,
+        };
+        if !self.write_libraries(project, ctx, std::slice::from_ref(&library))? {
+            return Ok(());
         }
         self.load(project)?;
+        self.switch(project, name, true)?;
         request_versions();
         self.show_status(project);
+        let version = library.version.map_or_else(|| "HEAD".into(), |v| format!("v{v}"));
+        info("Apps Script Library Added", &format!("{name} {version} was added to {path}."));
         Ok(())
+    }
+
+    /// Switches a library on or off, unless it already is.
+    fn switch(&mut self, project: &Project, name: &str, on: bool) -> Result<(), Error> {
+        let is_active = env::project_config(&root_of(project)?).active.iter().any(|n| n == name);
+        if is_active == on { Ok(()) } else { self.toggle(project, Some(name)) }
+    }
+
+    /// Asks which script and version of it a library is that `appsscript.json` doesn't list. `saved`
+    /// is the name it is known by. `None` if the user cancels.
+    fn choose_library(&self, project: &Project, name: &str, saved: &str) -> Result<Option<Choice>, Error> {
+        let known = self.known_scripts(project, saved);
+        let script_id = match &known[..] {
+            [] => match ask_script_id(name)? {
+                Some(Some(id)) => id,
+                Some(None) => return Ok(Some(Choice::OnlyHere)),
+                None => return Ok(None),
+            },
+            [id] => id.clone(),
+            many => {
+                let items: Vec<_> = many.iter().map(|id| item(id, id)).collect();
+                let Some(id) = host::pick(&format!("Script ID of {name}"), &items)? else { return Ok(None) };
+                id
+            }
+        };
+        let library = Dependency { name: name.to_owned(), script_id, version: None };
+        let retry = NotificationAction::new("Set up clasp...", "set-up-clasp");
+        // without the list, the latest code can still be chosen
+        let found = list_versions(project, &library, retry).unwrap_or_default();
+        Ok(pick_version(name, &found, None, true)?.map(|picked| match picked {
+            Picked::Version(version) => Choice::Listed(Dependency { version, ..library }),
+            Picked::OnlyHere => Choice::OnlyHere,
+        }))
+    }
+
+    /// The scripts a library may be: those projects use under its name, or else the one its attached
+    /// files belong to.
+    fn known_scripts(&self, project: &Project, name: &str) -> Vec<String> {
+        let root = root_of(project).unwrap_or_default();
+        let own = project.read_file(versions::CLASP_FILE).ok().and_then(|t| versions::clasp_script_id(&t));
+        let listed = self.manifests.values().flatten().filter(|d| d.name == name).map(|d| d.script_id.clone());
+        let mut found: Vec<String> = listed.chain(env::used_scripts(&root, name)).collect();
+        if found.is_empty() {
+            let paths = env::libraries().into_iter().filter(|l| l.name == name).flat_map(|l| l.paths);
+            found = paths.filter_map(|path| env::script_of(&path)).collect();
+        }
+        let mut out = Vec::new();
+        for id in found {
+            // a script can't be a library of itself
+            if Some(&id) != own.as_ref() && !out.contains(&id) {
+                out.push(id);
+            }
+        }
+        out
     }
 
     /// Watches the folders of the project's libraries that are outside the projects.
@@ -1005,12 +1084,7 @@ impl Main {
     /// Imports all libraries of `appsscript.json`, also ones that were removed or switched off, and
     /// downloads their latest code again. Turns the environment on.
     fn import_libraries(&mut self, project: &Project) -> Result<(), Error> {
-        let Some((path, text)) = versions::read_manifest(project) else {
-            return Err(Error::Invalid("The project has no appsscript.json to import libraries from.".into()));
-        };
-        if !versions::is_valid(&text) {
-            return Err(Error::Invalid(format!("{path} is not valid JSON.")));
-        }
+        let (path, text) = read_valid_manifest(project)?;
         let listed = versions::parse(&text);
         if listed.is_empty() {
             return Err(Error::Invalid(format!("{path} lists no libraries.")));
@@ -1079,6 +1153,96 @@ impl Main {
 
 const VERSIONS_TITLE: &str = "Apps Script library versions";
 const IMPORT: &str = "Import Libraries from appsscript.json";
+const MAY_NOT_WRITE: &str = "Allow the plugin to write project files and to edit open files to change appsscript.json.";
+/// The keys of the entries of a version picker that aren't version numbers.
+const HEAD_KEY: &str = "0";
+const ONLY_HERE_KEY: &str = "only-here";
+
+/// What was chosen in a version picker.
+enum Picked {
+    /// `None`: HEAD.
+    Version(Option<u32>),
+    OnlyHere,
+}
+
+/// What to do with a library that `appsscript.json` doesn't list.
+enum Choice {
+    Listed(Dependency),
+    /// Only the editor gets to know it.
+    OnlyHere,
+}
+
+fn read_valid_manifest(project: &Project) -> Result<(String, String), Error> {
+    let Some((path, text)) = versions::read_manifest(project) else {
+        return Err(Error::Invalid("The project has no appsscript.json to import libraries from.".into()));
+    };
+    if !versions::is_valid(&text) {
+        return Err(Error::Invalid(format!("{path} is not valid JSON.")));
+    }
+    Ok((path, text))
+}
+
+/// The versions of a library, newest first. `None` if they can't be listed, which the user is told.
+fn list_versions(project: &Project, library: &Dependency, retry: NotificationAction) -> Option<Vec<versions::Version>> {
+    let name = &library.name;
+    let found = {
+        let _task = host::begin_task(&format!("Reading versions of {name}"), false);
+        versions::list(project, &library.script_id)
+    };
+    found
+        .inspect_err(|problem| {
+            let body = format!("Cannot list the versions of {name}: {}.", problem.text());
+            // the same button isn't needed twice
+            let needs_setup = problem.needs_setup() && retry.command != "set-up-clasp";
+            notify_problem(project, &body, needs_setup, retry);
+        })
+        .ok()
+}
+
+/// Lets the user choose a version, or HEAD. `current` is the one in use. `None` if the user cancels.
+fn pick_version(
+    name: &str,
+    found: &[versions::Version],
+    current: Option<Option<u32>>,
+    can_skip: bool,
+) -> Result<Option<Picked>, Error> {
+    let marks = |marks: &[(&str, bool)]| {
+        let on: Vec<&str> = marks.iter().filter(|(_, on)| *on).map(|(m, _)| *m).collect();
+        if on.is_empty() { String::new() } else { format!("  ({})", on.join(", ")) }
+    };
+    let head = format!("HEAD, the latest code{}", marks(&[("current", current == Some(None))]));
+    let mut items = vec![item(HEAD_KEY, &head)];
+    items.extend(found.iter().enumerate().map(|(i, v)| PickItem {
+        key: v.number.to_string(),
+        label: format!("{}{}", v.number, marks(&[("current", current == Some(Some(v.number))), ("latest", i == 0)])),
+        description: Some(v.description.clone()).filter(|d| !d.trim().is_empty()),
+    }));
+    if can_skip {
+        items.push(item(ONLY_HERE_KEY, "Only switch it on here, without appsscript.json"));
+    }
+    let picked = host::pick(&format!("{name} Version in appsscript.json"), &items)?;
+    Ok(picked.map(|key| match key.as_str() {
+        ONLY_HERE_KEY => Picked::OnlyHere,
+        key => Picked::Version(key.parse().ok().filter(|v| *v > 0)),
+    }))
+}
+
+/// Asks until the answer is a script id or the dialog is dismissed. `Some(None)` for an empty answer.
+fn ask_script_id(name: &str) -> Result<Option<Option<String>>, Error> {
+    let mut prompt = format!("Script ID or URL of {name}, to add it to appsscript.json (empty: only switch it on here):");
+    let mut value = String::new();
+    loop {
+        let Some(answer) = host::input(&prompt, Some(&value))? else { return Ok(None) };
+        if answer.trim().is_empty() {
+            return Ok(Some(None));
+        }
+        if let Some(id) = versions::entered_script_id(&answer) {
+            return Ok(Some(Some(id)));
+        }
+        value = answer;
+        prompt = "That is not a script ID. It is in the library's Project Settings, under IDs:".into();
+    }
+}
 
 /// The types of Google's services are needed: without them each use of `SpreadsheetApp` is an error.
 fn checks_types(state: &State) -> bool {
@@ -1404,7 +1568,7 @@ impl Main {
         match (id, arg) {
             ("enable", _) => self.set_enabled(&needed()?, true),
             ("disable", _) => self.set_enabled(&needed()?, false),
-            ("toggle-library", Some(name)) => self.toggle(&needed()?, Some(name)),
+            ("toggle-library", Some(name)) => self.toggle_library(&needed()?, ctx, name),
             ("toggle-base", _) => self.toggle(&needed()?, None),
             ("manage", _) => self.manage(&needed()?, ctx),
             ("import-library", _) => self.import_libraries(&needed()?),

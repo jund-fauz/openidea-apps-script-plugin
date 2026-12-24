@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::{File, Library};
 use crate::typings;
+use crate::versions::{CLASP_FILE, clasp_script_id};
 
 const LIBRARIES: &str = "libraries";
 const PROJECT: &str = "project:";
@@ -158,6 +159,14 @@ pub fn save_project(root: &str, config: &ProjectConfig) -> Result<(), Error> {
     save(&format!("{PROJECT}{root}"), config)
 }
 
+/// The scripts that projects used under a library's name, those of `root` first.
+pub fn used_scripts(root: &str, name: &str) -> Vec<String> {
+    let mut keys = host::storage::keys(PROJECT).unwrap_or_default();
+    let own = format!("{PROJECT}{root}");
+    keys.sort_by_key(|key| *key != own);
+    keys.iter().filter_map(|key| Some(load::<ProjectConfig>(key).used.remove(name)?.script_id)).collect()
+}
+
 /// Renames a library in every project, or removes it.
 pub fn replace_in_projects(old: &str, new: Option<&str>) -> Result<(), Error> {
     for key in host::storage::keys(PROJECT)? {
@@ -274,6 +283,20 @@ fn read_path(path: &str) -> Result<Sources, Error> {
     }
     let read = |file: String| Some((slashes(&file), project.read_file(&file).ok().filter(|t| t.len() <= MAX_SIZE)?));
     Ok(found.into_iter().filter_map(read).collect())
+}
+
+/// The script an attached file or folder belongs to, by the `.clasp.json` of its project, or else
+/// the one next to it.
+pub fn script_of(path: &str) -> Option<String> {
+    let text = match host::project_of(path) {
+        Some(project) => project.read_file(&format!("{}/{CLASP_FILE}", slashes(&project.root().ok()?))).ok()?,
+        None => {
+            let parent = path.rsplit_once('/').map(|(folder, _)| folder);
+            let mut folders = [Some(path), parent].into_iter().flatten();
+            folders.find_map(|folder| host::fs::read_file(&format!("{folder}/{CLASP_FILE}")).ok())?
+        }
+    };
+    clasp_script_id(&text)
 }
 
 /// Whether all attached files of a library can be read now.

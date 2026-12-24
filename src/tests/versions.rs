@@ -1,4 +1,6 @@
-use crate::versions::{Dependency, Problem, difference, failure, parse, parse_versions, with_version};
+use crate::versions::{
+    Dependency, Problem, clasp_script_id, difference, entered_script_id, failure, parse, parse_versions, with_library, with_version,
+};
 
 fn manifest(entry: &str) -> String {
     format!("{{\n  \"timeZone\": \"Asia/Jakarta\",\n  \"dependencies\": {{\n    \"libraries\": [{entry}]\n  }}\n}}")
@@ -67,4 +69,68 @@ fn answers_of_clasp_are_understood() {
     assert_eq!(failure("error: unknown option '--json'"), Problem::Outdated);
     assert_eq!(failure("first\nlast line\n"), Problem::Failed("last line".into()));
     assert_eq!(failure(" "), Problem::Failed("clasp failed".into()));
+}
+
+#[test]
+fn a_library_is_added_with_the_formatting_of_the_manifest() {
+    let entry = |indent: &str| {
+        let lines = [
+            "{", "  \"userSymbol\": \"MASTER\",", "  \"version\": \"57\",", "  \"libraryId\": \"1a\",",
+            "  \"developmentMode\": false", "}",
+        ];
+        lines.join(&format!("\n{indent}"))
+    };
+    let add = |text: &str| with_library(text, &library(Some(57))).unwrap();
+    // no dependencies, none of them libraries, an empty list, and one with others
+    assert_eq!(
+        add("{\n  \"timeZone\": \"a, }\\\"\"\n}\n"),
+        format!("{{\n  \"timeZone\": \"a, }}\\\"\",\n  \"dependencies\": {{\n    \"libraries\": [\n      {}\n    ]\n  }}\n}}\n", entry("      "))
+    );
+    assert_eq!(
+        add("{\n  \"dependencies\": {}\n}"),
+        format!("{{\n  \"dependencies\": {{\n    \"libraries\": [\n      {}\n    ]\n  }}\n}}", entry("      "))
+    );
+    let services = "{\n  \"dependencies\": {\n    \"enabledAdvancedServices\": [{ \"userSymbol\": \"Drive\" }]\n  }\n}";
+    assert_eq!(
+        add(services),
+        services.replace("}]\n", &format!("}}],\n    \"libraries\": [\n      {}\n    ]\n", entry("      ")))
+    );
+    assert_eq!(add(&manifest("")), manifest(&format!("\n      {}\n    ", entry("      "))));
+    let other = "{ \"userSymbol\": \"OTHER\", \"libraryId\": \"2b\" }";
+    assert_eq!(add(&manifest(other)), manifest(&format!("{other}, {}", entry("    "))));
+    let own_line = format!("\n      {other}\n    ");
+    assert_eq!(add(&manifest(&own_line)), manifest(&format!("\n      {other},\n      {}\n    ", entry("      "))));
+}
+
+#[test]
+fn a_library_is_added_to_any_valid_manifest() {
+    let compact = with_library("{}", &library(None)).unwrap();
+    assert_eq!(
+        compact,
+        r#"{"dependencies": {"libraries": [{"userSymbol": "MASTER","version": "0","libraryId": "1a","developmentMode": true}]}}"#
+    );
+    let windows = with_library("\u{feff}{\r\n\t\"a\": 1\r\n}", &library(Some(5))).unwrap();
+    assert!(windows.contains("\r\n\t\"dependencies\": {\r\n\t\t\"libraries\": ["), "{windows}");
+    assert_eq!(windows.matches('\n').count(), windows.matches("\r\n").count());
+    for refused in ["{", "[]", r#"{"dependencies": 1}"#, r#"{"dependencies": {"libraries": null}}"#, &compact] {
+        assert_eq!(with_library(refused, &library(Some(5))), None, "{refused}");
+    }
+}
+
+#[test]
+fn script_ids_are_found_in_addresses() {
+    let id = "1abcDEF_ghi-jklMNOpqrstu";
+    for text in [
+        format!(" {id} "),
+        format!("https://script.google.com/home/projects/{id}/edit"),
+        format!("https://script.google.com/u/0/home/projects/{id}/edit?pli=1"),
+        format!("https://script.google.com/d/{id}/edit"),
+        format!("https://script.google.com/macros/library/d/{id}/57"),
+    ] {
+        assert_eq!(entered_script_id(&text).as_deref(), Some(id), "{text}");
+    }
+    for text in ["", "MASTER", "../../etc/passwd/and/more", "https://example.com/", "--help-me-with-this-one"] {
+        assert_eq!(entered_script_id(text), None, "{text}");
+    }
+    assert_eq!(clasp_script_id(r#"{"scriptId":"1a","rootDir":"src"}"#).as_deref(), Some("1a"));
 }

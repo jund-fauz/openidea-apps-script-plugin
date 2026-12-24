@@ -1578,3 +1578,187 @@ fn apply_saves_and_keeps_the_settings_open() {
     assert_eq!(apply(&mut main, &page)["op"], "problem");
     assert_eq!(stored()[0].name, "LATER");
 }
+
+// Libraries that appsscript.json doesn't list yet
+
+const EMPTY: &str = "{\n  \"timeZone\": \"Asia/Jakarta\"\n}";
+const NEW_ID: &str = "1abcDEF_ghi-jklMNOpqrstu";
+
+/// A project whose manifest lists nothing, and MASTER with the folder of its script attached.
+fn unlisted(host: &MockHost) -> Main {
+    with_clasp(host);
+    host.add_file("appsscript.json", EMPTY);
+    host.add_file(&format!("{LIB}/.clasp.json"), r#"{"scriptId":"1abc_D-e"}"#);
+    configured(&format!(r#"[{{"name":"MASTER","paths":["{LIB}"],"auto_enable":false}}]"#));
+    let mut main = Main::default();
+    run(&mut main, host, "enable", None);
+    assert!(!active(host).contains("MASTER"));
+    main
+}
+
+fn listed(host: &MockHost) -> Vec<(String, String, Option<u32>)> {
+    let found = crate::versions::parse(&read(host, "appsscript.json").unwrap());
+    found.into_iter().map(|d| (d.name, d.script_id, d.version)).collect()
+}
+
+fn one(name: &str, id: &str, version: Option<u32>) -> Vec<(String, String, Option<u32>)> {
+    vec![(name.into(), id.into(), version)]
+}
+
+#[test]
+fn switching_a_library_on_adds_it_to_the_manifest() {
+    let host = host();
+    let mut main = unlisted(&host);
+    host.answer_next_prompt(Some(&["56"]));
+    run(&mut main, &host, "toggle-library", Some("MASTER"));
+    assert_eq!(listed(&host), one("MASTER", "1abc_D-e", Some(56)));
+    assert!(said(&host, "Apps Script Library Added", "MASTER v56 was added to appsscript.json."));
+    download(&mut main, &host);
+    assert!(menu_has(&host, "✓ MASTER (v56)"));
+    // off and on again leaves the manifest alone, and asks nothing
+    let text = read(&host, "appsscript.json");
+    run(&mut main, &host, "toggle-library", Some("MASTER"));
+    assert!(menu_has(&host, "    MASTER (v56)"));
+    run(&mut main, &host, "toggle-library", Some("MASTER"));
+    assert!(menu_has(&host, "✓ MASTER (v56)"));
+    assert_eq!(read(&host, "appsscript.json"), text);
+}
+
+#[test]
+fn a_library_can_be_left_out_of_the_manifest() {
+    let host = host();
+    let mut main = unlisted(&host);
+    host.answer_next_prompt(None);
+    run(&mut main, &host, "toggle-library", Some("MASTER"));
+    assert!(!active(&host).contains("MASTER"));
+    host.answer_next_prompt(Some(&["only-here"]));
+    run(&mut main, &host, "toggle-library", Some("MASTER"));
+    assert!(active(&host).contains("MASTER"));
+    assert_eq!(read(&host, "appsscript.json").unwrap(), EMPTY);
+}
+
+#[test]
+fn an_unknown_script_id_is_asked_for() {
+    let host = host();
+    let mut main = unlisted(&host);
+    configured(r#"[{"name":"FAR","auto_enable":false}]"#);
+    host.answer_next_prompt(Some(&["oops"]));
+    host.answer_next_prompt(Some(&[&format!("https://script.google.com/home/projects/{NEW_ID}/edit")]));
+    host.answer_next_prompt(Some(&["0"]));
+    run(&mut main, &host, "toggle-library", Some("FAR"));
+    assert_eq!(listed(&host), one("FAR", NEW_ID, None));
+    assert!(active(&host).contains("FAR"));
+}
+
+#[test]
+fn the_script_id_is_known_from_other_projects() {
+    let host = host();
+    let mut main = unlisted(&host);
+    configured(r#"[{"name":"FAR","auto_enable":false}]"#);
+    let used = r#"{"used":{"FAR":{"script_id":"9far","version":3}}}"#;
+    openidea_plugin::host::storage::set("project:/work/closed", used).unwrap();
+    host.answer_next_prompt(Some(&["58"]));
+    run(&mut main, &host, "toggle-library", Some("FAR"));
+    assert_eq!(listed(&host), one("FAR", "9far", Some(58)));
+}
+
+#[test]
+fn without_clasp_the_latest_code_can_be_chosen() {
+    let host = host();
+    let mut main = unlisted(&host);
+    with_broken_clasp(&host);
+    host.answer_next_prompt(Some(&["0"]));
+    run(&mut main, &host, "toggle-library", Some("MASTER"));
+    assert!(said(&host, "Apps Script library versions", "Cannot list the versions of MASTER"));
+    assert_eq!(listed(&host), one("MASTER", "1abc_D-e", None));
+}
+
+#[test]
+fn a_script_is_not_listed_twice() {
+    let host = host();
+    let mut main = unlisted(&host);
+    host.add_file("appsscript.json", &MANIFEST.replace("MASTER", "MAIN"));
+    host.answer_next_prompt(Some(&["56"]));
+    run(&mut main, &host, "toggle-library", Some("MASTER"));
+    assert!(said(&host, "Apps Script", "already lists this library, as MAIN."));
+    assert_eq!(listed(&host), one("MAIN", "1abc_D-e", Some(57)));
+}
+
+/// Presses a control of a library in the settings, and puts the answer in the table.
+fn press(main: &mut Main, host: &MockHost, page: &mut Settings, op: &str, on: bool) {
+    let answer = sent(main, host, "settings", op, json!({ "index": 0, "row": page.rows[0], "on": on }));
+    assert_eq!((&answer["op"], &answer["index"]), (&json!("library"), &json!(0)));
+    page.rows[0] = answer["row"].clone();
+}
+
+#[test]
+fn the_settings_add_a_library_to_the_manifest_on_ok() {
+    let host = host();
+    let mut main = unlisted(&host);
+    let mut page = Settings::open(&mut main, &host);
+    // a dismissed picker leaves it off
+    host.answer_next_prompt(None);
+    press(&mut main, &host, &mut page, "switch", true);
+    assert_eq!(page.rows[0]["active"], false);
+    host.answer_next_prompt(Some(&["56"]));
+    press(&mut main, &host, &mut page, "switch", true);
+    assert_eq!((&page.rows[0]["active"], &page.rows[0]["version"]), (&json!(true), &json!("v56")));
+    // the choice can be changed, and outlives the library's own dialog
+    host.answer_next_prompt(Some(&["58"]));
+    press(&mut main, &host, &mut page, "version", false);
+    page.rename(&mut main, &host, "MASTER", "MAIN");
+    assert_eq!((&page.rows[0]["active"], &page.rows[0]["version"]), (&json!(true), &json!("v58")));
+    assert_eq!(read(&host, "appsscript.json").unwrap(), EMPTY);
+    page.ok(&mut main, &host);
+    assert_eq!(listed(&host), one("MAIN", "1abc_D-e", Some(58)));
+    assert!(active(&host).contains("MAIN"));
+
+    // now it is listed: its version changes, and it is switched off without a question
+    let mut page = Settings::open(&mut main, &host);
+    host.answer_next_prompt(Some(&["57"]));
+    press(&mut main, &host, &mut page, "version", false);
+    press(&mut main, &host, &mut page, "switch", false);
+    page.ok(&mut main, &host);
+    assert_eq!(listed(&host), one("MAIN", "1abc_D-e", Some(57)));
+    assert!(!active(&host).contains("MAIN"));
+}
+
+#[test]
+fn a_library_switched_off_again_is_not_added() {
+    let host = host();
+    let mut main = unlisted(&host);
+    let mut page = Settings::open(&mut main, &host);
+    host.answer_next_prompt(Some(&["56"]));
+    press(&mut main, &host, &mut page, "switch", true);
+    press(&mut main, &host, &mut page, "switch", false);
+    page.ok(&mut main, &host);
+    assert_eq!(read(&host, "appsscript.json").unwrap(), EMPTY);
+    assert!(!active(&host).contains("MASTER"));
+}
+
+#[test]
+fn enabling_in_the_settings_keeps_what_was_switched_on() {
+    let host = host();
+    let mut main = unlisted(&host);
+    run(&mut main, &host, "disable", None);
+    let mut page = Settings::open(&mut main, &host);
+    host.answer_next_prompt(Some(&["56"]));
+    press(&mut main, &host, &mut page, "switch", true);
+    let answer = sent(&mut main, &host, "settings", "toggle", json!({ "rows": page.rows }));
+    assert_eq!(answer["dialog"]["project"]["enabled"], true);
+    assert!(active(&host).contains("MASTER"));
+}
+
+#[test]
+fn a_manifest_that_may_not_be_written_keeps_the_settings_open() {
+    let capabilities: Vec<&str> = CAPABILITIES.into_iter().filter(|c| *c != "project.write").collect();
+    let host = host_with(&capabilities);
+    let mut main = unlisted(&host);
+    let mut page = Settings::open(&mut main, &host);
+    host.answer_next_prompt(Some(&["56"]));
+    press(&mut main, &host, &mut page, "switch", true);
+    page.rename(&mut main, &host, "MASTER", "MAIN");
+    assert_eq!(page.save(&mut main, &host)["op"], "problem");
+    // nothing is saved by halves
+    assert_eq!(stored()[0].name, "MASTER");
+}

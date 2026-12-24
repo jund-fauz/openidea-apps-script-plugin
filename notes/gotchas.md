@@ -38,3 +38,7 @@
 - **`host::setting` mengembalikan `None` untuk kunci yang tidak ada di schema.** Nilai setelan yang dihapus tidak bisa dipindahkan di versi yang sama.
 - **Host tidak menggabungkan baris completion plugin dan tsserver.** Jangan tawarkan apa yang sudah ditawarkan tsserver.
 - **TypeScript mengabaikan komentar JSDoc yang ada setelah kode di baris yang sama.**
+
+## Build
+
+- **`openidea-plugin build` gagal dengan `engines.openidea "^1.26" does not match this IDE's plugin API 1.25.0`.** CLI di `../.tools/bin` lebih lama; pakai `../.tools/nightly/bin/openidea-plugin.exe`.

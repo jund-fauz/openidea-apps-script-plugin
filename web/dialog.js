@@ -222,7 +222,12 @@ const dialogs = {
       button("Edit...", () => edit()),
       button("Import Existing...", () => send("import", { names: names() }), { disabled: !project }),
       button("Remove", () => remove()),
+      button("Version...", () => version(), { title: "Choose the version in appsscript.json" }),
     ];
+    const version = () => {
+      const index = all.get();
+      if (index >= 0 && project) send("version", { index, row: rows[index] });
+    };
     const edit = () => {
       const index = all.get();
       if (index >= 0) send("edit", { index, row: rows[index], names: names(index) });
@@ -235,7 +240,7 @@ const dialogs = {
       label: "Managed Apps Script Libraries",
       columns: [["Auto-Enable", "92px"], ["Name"], ["Visibility", "80px"], ["Files", "120px"], ["Active in Project", "120px"], ["Version in Project", "140px"]],
       items: rows,
-      cells: (r) => [
+      cells: (r, index) => [
         el("input", {
           type: "checkbox",
           checked: r.auto,
@@ -251,11 +256,23 @@ const dialogs = {
         r.name,
         "Global",
         r.files,
-        r.active ? "Active" : "Inactive",
+        // the answer says whether it is on: a library that is new to appsscript.json needs a version
+        el("input", {
+          type: "checkbox",
+          checked: r.active,
+          disabled: !project,
+          tabIndex: -1,
+          title: "Use it in this project. It is added to appsscript.json if that does not list it.",
+          "aria-label": `Use ${r.name} in this project`,
+          on: { change: (e) => send("switch", { index, row: r, on: e.target.checked }) },
+        }),
         r.version,
       ],
       empty: "No libraries",
-      select: () => (buttons[1].disabled = buttons[3].disabled = all.get() < 0),
+      select: () => {
+        buttons[1].disabled = buttons[3].disabled = all.get() < 0;
+        buttons[4].disabled = !project || all.get() < 0;
+      },
       keys: {
         " ": () => {
           const index = all.get();

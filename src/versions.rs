@@ -174,6 +174,137 @@ pub fn with_version(text: &str, name: &str, version: Option<u32>) -> Option<Stri
     parse(&result).iter().any(|d| d.name == name && d.version == version).then_some(result)
 }
 
+/// The items of the array or object that opens at `open`, and where it closes.
+fn items(text: &str, open: usize) -> Option<(Vec<&str>, usize)> {
+    let mut items = Vec::new();
+    let (mut depth, mut start) = (0, open + 1);
+    let (mut in_string, mut is_escaped) = (false, false);
+    for (at, c) in text.char_indices().skip_while(|(at, _)| *at <= open) {
+        if in_string {
+            in_string = is_escaped || c != '"';
+            is_escaped = c == '\\' && !is_escaped;
+            continue;
+        }
+        match c {
+            '"' => in_string = true,
+            '{' | '[' => depth += 1,
+            '}' | ']' if depth > 0 => depth -= 1,
+            ',' | '}' | ']' if depth == 0 => {
+                items.push(text[start..at].trim());
+                start = at + 1;
+                if c != ',' {
+                    return Some((items, at));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Where the array or object of a property of the object at `open` opens. `Err` when the property
+/// has another value.
+fn container(text: &str, open: usize, key: &str, opener: char) -> Option<Result<usize, ()>> {
+    let quoted = format!("\"{key}\"");
+    items(text, open)?.0.into_iter().find_map(|item| {
+        let value = item.strip_prefix(&quoted)?.trim_start().strip_prefix(':')?.trim_start();
+        // items are parts of the text
+        let at = value.as_ptr() as usize - text.as_ptr() as usize;
+        Some(if value.starts_with(opener) { Ok(at) } else { Err(()) })
+    })
+}
+
+/// The manifest with one more library, on a version or on HEAD. The rest keeps its formatting.
+/// `None` when there is no place for it.
+pub fn with_library(text: &str, library: &Dependency) -> Option<String> {
+    if !is_valid(text) || parse(text).iter().any(|d| d.name == library.name) {
+        return None;
+    }
+    let root = text.find('{')?;
+    let quoted = |value: &str| serde_json::to_string(value).ok();
+    let mut lines = vec![
+        "{".to_owned(),
+        format!("\t\"userSymbol\": {},", quoted(&library.name)?),
+        format!("\t\"version\": \"{}\",", library.version.unwrap_or(0)),
+        format!("\t\"libraryId\": {},", quoted(&library.script_id)?),
+        format!("\t\"developmentMode\": {}", library.version.is_none()),
+        "}".to_owned(),
+    ];
+    let wrap = |lines: &mut Vec<String>, first: &str, last: &str| {
+        lines.iter_mut().for_each(|l| l.insert(0, '\t'));
+        lines.insert(0, first.to_owned());
+        lines.push(last.to_owned());
+    };
+    // the innermost part that is there already gets the rest
+    let (open, depth) = match container(text, root, "dependencies", '{') {
+        None => {
+            wrap(&mut lines, "\"libraries\": [", "]");
+            wrap(&mut lines, "\"dependencies\": {", "}");
+            (root, 1)
+        }
+        Some(dependencies) => {
+            let dependencies = dependencies.ok()?;
+            match container(text, dependencies, "libraries", '[') {
+                None => {
+                    wrap(&mut lines, "\"libraries\": [", "]");
+                    (dependencies, 2)
+                }
+                Some(libraries) => (libraries.ok()?, 3),
+            }
+        }
+    };
+    let whitespace = |from: usize| &text[from..text.len() - text[from..].trim_start().len()];
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let unit = whitespace(root + 1).rsplit_once('\n').map(|(_, indent)| indent);
+    let (_, close) = items(text, open)?;
+    let end = text[..close].trim_end().len();
+    let is_empty = end == open + 1;
+    let gap = whitespace(open + 1);
+    let indent = match gap.rsplit_once('\n') {
+        Some((_, indent)) if !is_empty => indent.to_owned(),
+        // its items are on the line of the bracket
+        _ if !is_empty => unit.unwrap_or_default().repeat(depth - 1),
+        _ => unit.unwrap_or_default().repeat(depth),
+    };
+    let added = match unit {
+        Some(unit) => {
+            let lines: Vec<_> = lines.iter().map(|l| l.replace('\t', unit)).collect();
+            lines.join(&format!("{newline}{indent}"))
+        }
+        None => lines.concat().replace('\t', ""),
+    };
+    let result = if !is_empty {
+        let gap = if gap.contains('\n') { gap } else if unit.is_some() { " " } else { "" };
+        format!("{},{gap}{added}{}", &text[..end], &text[end..])
+    } else if let Some(unit) = unit {
+        let outer = unit.repeat(depth - 1);
+        format!("{}{newline}{indent}{added}{newline}{outer}{}", &text[..end], &text[close..])
+    } else {
+        format!("{}{added}{}", &text[..end], &text[close..])
+    };
+    parse(&result).contains(library).then_some(result)
+}
+
+/// The script id in what the user entered: the id itself, or the address of the script or library.
+pub fn entered_script_id(text: &str) -> Option<String> {
+    let text = text.trim();
+    let id = match text.split_once("://") {
+        Some((_, address)) => {
+            let mut parts = address.split(['/', '?', '#']);
+            parts.find(|p| matches!(*p, "projects" | "library" | "d"))?;
+            parts.find(|p| !matches!(*p, "d" | "projects"))?
+        }
+        None => text,
+    };
+    // Google's have 57 characters, but nothing promises that
+    (id.len() >= 20 && is_script_id(id)).then(|| id.to_owned())
+}
+
+/// The script a project is, from the text of its `.clasp.json`.
+pub fn clasp_script_id(text: &str) -> Option<String> {
+    string(&serde_json::from_str(text).ok()?, "scriptId").filter(|id| is_script_id(id))
+}
+
 /// The one edit that turns a text into another.
 pub fn difference(old: &str, new: &str) -> TextEdit {
     let same = |pairs: &mut dyn Iterator<Item = (char, char)>| -> usize {

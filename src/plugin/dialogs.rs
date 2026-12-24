@@ -5,14 +5,17 @@
 //! an idle plugin, and nothing is saved before OK.
 
 use openidea_plugin::views::{View, ViewEvent, Viewport, Views};
-use openidea_plugin::{Error, FileDialog, FileFilter, Invocation, NotificationLevel, Project, host};
+use openidea_plugin::{Error, FileDialog, FileFilter, Invocation, NotificationAction, NotificationLevel, Project, host};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{API_URL, INSTALL_CLASP, LOG_IN, Main, NODE_URL, key_of, request_versions, root_of};
+use super::{
+    API_URL, Choice, INSTALL_CLASP, LOG_IN, MAY_NOT_WRITE, Main, NODE_URL, Picked, key_of, list_versions, pick_version,
+    read_valid_manifest, request_versions, root_of,
+};
 use crate::environment::{self as env, LibraryConfig, slashes};
 use crate::typecheck::{self, Mode};
-use crate::versions;
+use crate::versions::{self, Dependency};
 
 pub const SETTINGS: &str = "settings";
 const CLASP: &str = "clasp";
@@ -24,6 +27,7 @@ const FOLDERS: &str = "attach-folders";
 /// Starts the timer that checks clasp, which would take too long while the page waits.
 pub const CHECK_CLASP: &str = "clasp:";
 const START_DELAY_MS: u32 = 250;
+const OWN_FILES: &str = "Own files";
 const NOT_A_SCRIPT: &str = "Choose a .js, .gs or .d.ts file.";
 
 /// An attached file or folder.
@@ -57,6 +61,20 @@ struct Row {
     imported: bool,
     active: bool,
     version: String,
+    /// The user switched it on or off in the project.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    switched: Option<bool>,
+    /// What `appsscript.json` is to say about it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pin: Option<Pin>,
+}
+
+/// A script and its version, or HEAD.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+struct Pin {
+    script_id: String,
+    version: Option<u32>,
 }
 
 impl Row {
@@ -68,6 +86,11 @@ impl Row {
             doc_urls: self.urls.clone(),
             doc_url: String::new(),
         }
+    }
+
+    fn set_pin(&mut self, library: Dependency) {
+        self.version = library.version.map_or_else(|| "HEAD".into(), |v| format!("v{v}"));
+        self.pin = Some(Pin { script_id: library.script_id, version: library.version });
     }
 }
 
@@ -85,6 +108,7 @@ struct Message {
     text: String,
     parent: String,
     auto: bool,
+    on: bool,
     types: Option<Mode>,
 }
 
@@ -175,15 +199,57 @@ impl Main {
         let shown = from.as_ref().unwrap_or(&config.name);
         Row {
             active: from.as_ref().is_some_and(|n| active.contains(n)),
-            version: self.version_text(root, shown).unwrap_or_else(|| "Own files".into()),
+            version: self.version_text(root, shown).unwrap_or_else(|| OWN_FILES.into()),
             name: config.name.clone(),
             files: count(&entries),
             entries,
             auto: config.auto_enable,
             urls: config.doc_urls.clone(),
             imported: false,
+            switched: None,
+            pin: None,
             from,
         }
+    }
+
+    /// Switches a library of the settings on or off. One that `appsscript.json` doesn't list is to be
+    /// added to it, on the version the user chooses. Nothing is saved yet.
+    fn switch_row(&self, project: &Project, mut row: Row, on: bool) -> Result<Row, Error> {
+        let root = root_of(project)?;
+        let name = row.config().name;
+        let is_listed = self.dependency(&root, &name).is_some();
+        if on && !is_listed && versions::read_manifest(project).is_some() {
+            read_valid_manifest(project)?;
+            match self.choose_library(project, &name, row.from.as_deref().unwrap_or(&name))? {
+                None => return Ok(row),
+                Some(Choice::OnlyHere) => {}
+                Some(Choice::Listed(library)) => row.set_pin(library),
+            }
+        } else if !on && !is_listed && row.pin.take().is_some() {
+            row.version = self.version_text(&root, &name).unwrap_or_else(|| OWN_FILES.into());
+        }
+        row.active = on;
+        row.switched = Some(on);
+        Ok(row)
+    }
+
+    /// Lets the user choose the version of a library of the settings.
+    fn change_row_version(&self, project: &Project, mut row: Row) -> Result<Row, Error> {
+        let root = root_of(project)?;
+        read_valid_manifest(project)?;
+        let name = row.config().name;
+        let pinned = row.pin.clone().map(|p| Dependency { name: name.clone(), script_id: p.script_id, version: p.version });
+        let Some(library) = pinned.or_else(|| self.dependency(&root, &name).cloned()) else {
+            return self.switch_row(project, row, true);
+        };
+        let set_up = NotificationAction::new("Set up clasp...", "set-up-clasp");
+        let found = list_versions(project, &library, set_up).unwrap_or_default();
+        if let Some(Picked::Version(version)) = pick_version(&name, &found, Some(library.version), false)?
+            && version != library.version
+        {
+            row.set_pin(Dependency { version, ..library });
+        }
+        Ok(row)
     }
 
     /// What the settings show. Without a project, only the libraries.
@@ -217,7 +283,13 @@ impl Main {
     }
 
     /// Saves the libraries of the settings, and updates the projects.
-    fn save_rows(&mut self, project: Option<&Project>, rows: &[Row], removed: &[String]) -> Result<(), Error> {
+    fn save_rows(
+        &mut self,
+        project: Option<&Project>,
+        ctx: &Invocation,
+        rows: &[Row],
+        removed: &[String],
+    ) -> Result<(), Error> {
         let saved = env::libraries();
         let all = merge(&saved, rows, removed);
         for (at, row) in rows.iter().enumerate() {
@@ -230,8 +302,18 @@ impl Main {
             }
         }
         let imported: Vec<String> = rows.iter().filter(|r| r.imported).map(|r| r.config().name).collect();
-        if all == saved && imported.is_empty() {
-            return Ok(());
+        let pinned = |r: &Row| {
+            let pin = r.pin.clone()?;
+            Some(Dependency { name: r.config().name, script_id: pin.script_id, version: pin.version })
+        };
+        let pinned: Vec<_> = rows.iter().filter_map(pinned).collect();
+        if let Some(project) = project.filter(|_| !pinned.is_empty())
+            && !self.write_libraries(project, ctx, &pinned)?
+        {
+            return Err(Error::Invalid(MAY_NOT_WRITE.into()));
+        }
+        if all == saved && imported.is_empty() && pinned.is_empty() {
+            return self.switch_rows(project, rows);
         }
         let _task = host::begin_task("Saving Apps Script libraries", false);
         env::save_libraries(&all)?;
@@ -258,6 +340,7 @@ impl Main {
             }
         }
         self.load_all();
+        self.switch_rows(project, rows)?;
         request_versions();
         if let Some(project) = project {
             self.show_status(project);
@@ -266,9 +349,20 @@ impl Main {
         Ok(())
     }
 
+    /// Switches the libraries on or off that the user did in the settings.
+    fn switch_rows(&mut self, project: Option<&Project>, rows: &[Row]) -> Result<(), Error> {
+        let Some(project) = project else { return Ok(()) };
+        for row in rows {
+            if let Some(on) = row.switched {
+                self.switch(project, &row.config().name, on)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Saves everything in the settings.
-    fn save(&mut self, project: Option<&Project>, message: &Message) -> Result<(), Error> {
-        self.save_rows(project, &message.rows, &message.removed)?;
+    fn save(&mut self, project: Option<&Project>, ctx: &Invocation, message: &Message) -> Result<(), Error> {
+        self.save_rows(project, ctx, &message.rows, &message.removed)?;
         if let Some(mode) = message.types.filter(|m| *m != typecheck::mode()) {
             typecheck::set_mode(mode)?;
             self.retry_types();
@@ -281,12 +375,7 @@ impl Main {
 
     /// The libraries of the project's `appsscript.json` that aren't in the settings yet.
     fn importable(&self, project: &Project, names: &[String]) -> Result<Vec<Row>, Error> {
-        let Some((path, text)) = versions::read_manifest(project) else {
-            return Err(Error::Invalid("The project has no appsscript.json to import libraries from.".into()));
-        };
-        if !versions::is_valid(&text) {
-            return Err(Error::Invalid(format!("{path} is not valid JSON.")));
-        }
+        let (_, text) = read_valid_manifest(project)?;
         let root = root_of(project)?;
         let new = versions::parse(&text).into_iter().filter(|d| !names.contains(&d.name));
         let new = new.filter(|d| env::name_problem(&d.name, None, &[]).is_none());
@@ -355,17 +444,19 @@ impl Main {
             }
             // Settings
             "save" => {
-                self.save(project, &message)?;
+                self.save(project, ctx, &message)?;
                 close();
             }
             "apply" => {
-                self.save(project, &message)?;
+                self.save(project, ctx, &message)?;
                 post(view, &json!({ "op": "show", "dialog": self.settings_content(project) }));
             }
             "toggle" => {
                 let project = needed()?;
-                self.save(Some(project), &message)?;
-                let done = self.set_enabled(project, !env::project_config(&root).enabled);
+                // what the button said, whatever is switched by saving
+                let on = !env::project_config(&root).enabled;
+                self.save(Some(project), ctx, &message)?;
+                let done = self.set_enabled(project, on);
                 self.watch(project);
                 // the libraries are saved now, also when switching failed
                 post(view, &json!({ "op": "show", "dialog": self.settings_content(Some(project)) }));
@@ -397,6 +488,19 @@ impl Main {
                 if host::confirm("Remove Apps Script Library", &body)? {
                     post(view, &json!({ "op": "removed", "index": message.index }));
                 }
+            }
+            "switch" | "version" => {
+                let project = needed()?;
+                let old = message.row.clone();
+                let done = if message.op == "switch" {
+                    self.switch_row(project, message.row, message.on)
+                } else {
+                    self.change_row_version(project, message.row)
+                };
+                // also when nothing was chosen: the page has the box checked already
+                let row = done.as_ref().unwrap_or(&old);
+                post(view, &json!({ "op": "library", "index": message.index, "row": row }));
+                done?;
             }
             "clasp" => self.set_up_clasp()?,
             "checks" => host::open_settings(Some("checks"))?,
@@ -443,7 +547,14 @@ impl Main {
                 if message.op == "done" && problem.is_none() {
                     let active = env::project_config(&root).active;
                     let row = self.row(&root, &message.row.config(), message.row.from.clone(), &active);
-                    let row = Row { imported: message.row.imported, ..row };
+                    let edited = message.row;
+                    let mut row = Row { imported: edited.imported, ..row };
+                    if edited.switched.is_some() {
+                        (row.active, row.switched) = (edited.active, edited.switched);
+                    }
+                    if edited.pin.is_some() {
+                        (row.version, row.pin) = (edited.version, edited.pin);
+                    }
                     post(SETTINGS, &json!({ "op": "library", "index": message.index, "row": row }));
                     close();
                 } else {
