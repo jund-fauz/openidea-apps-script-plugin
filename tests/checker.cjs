@@ -7,7 +7,8 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'checker-')).replace(/\\/g, '/
 const put = (name, text) => { fs.writeFileSync(`${dir}/${name}`, text); return `${dir}/${name}` }
 const types = put('types.d.ts', `declare namespace GoogleAppsScript { interface Sheet { getName(): string } }
 declare const SpreadsheetApp: { getActiveSheet(): GoogleAppsScript.Sheet }
-declare const Sheets: { read(): string } | undefined`)
+declare const Sheets: { read(): string } | undefined
+declare const Over: { open(name: string): void; open(name: string, at: number): void; open(at: number, name: string): void }`)
 const master = put('master.js', `var MergeAll = 'MERGE_ALL', MergeRows = 'MERGE_ROWS'
 const hidden = 1
 /**
@@ -56,7 +57,7 @@ async function check(name, code, wanted, {strict = false, other} = {}) {
   if (other) overlays[`${dir}/Other.js`] = other
   const request = {id, file, project: Object.keys(overlays), types: [types], libraries: [{name: 'MASTER', files: [master]}], services: [], strict, overlays}
   const answer = await new Promise(done => { waiting.set(id, done); child.stdin.write(JSON.stringify(request) + '\n') })
-  const found = answer.error ?? answer.diagnostics.map(d => `TS${d.code}:${code.slice(d.start, d.end)}`)
+  const found = answer.error ?? answer.diagnostics.map(d => `${d.warning ? 'warning ' : ''}TS${d.code}:${code.slice(d.start, d.end)}`)
   const ok = JSON.stringify(found) === JSON.stringify(wanted)
   if (!ok) failed++
   console.log(ok ? 'ok  ' : 'FAIL', name, ok ? '' : JSON.stringify(found))
@@ -76,6 +77,39 @@ async function check(name, code, wanted, {strict = false, other} = {}) {
     ["TS2345:'OTHER'", "TS2345:'Down'"])
   await check('one scope', "resize('big')\nconst twice = 2", ["TS2345:'big'", 'TS2451:twice'],
     {other: '/** @param {number} size */\nfunction resize(size) {}\nconst twice = 1'})
+  const classes = `class Named { toString() { return 'a' } }
+class Child extends Named {}
+class Plain { fill(key) { this[key] = 1 } }
+class Items extends Array {}
+/** @param {string} a @param {string} [b] @param {number} [c] */
+function f(a, b, c) {}
+/** @param {'x'|'y'} a */
+function literal(a) {}
+/** @param {number} a */
+function number(a) {}
+/** @param {string|number} a */
+function either(a) {}
+/** @param {string} names */
+function rest(...names) {}
+class Made {
+  /** @param {string} a */
+  constructor(a) {}
+}
+`
+  await check('objects as strings', classes + "f(new Named())\nf(new Child(), (new Named()))\nf(new Date())\nf(new Items())\neither(new Named())\nrest('a', new Named())\nnew Made(new Named())\n'a'.concat(new Named())", [])
+  await check('objects without toString', classes + "f(new Plain())\neither(new Plain())\nrest('a', new Plain())\nnew Made(new Plain())\nf([new Made(new Plain())][0])\nconst mixed = Math.random() ? new Named() : new Plain()\nf(mixed)",
+    ['warning TS2345:new Plain()', 'warning TS2345:new Plain()', 'warning TS2345:new Plain()', 'warning TS2345:new Plain()',
+      'warning TS2345:[new Made(new Plain())][0]', 'warning TS2345:new Plain()', 'warning TS2345:mixed'])
+  await check('other arguments of the call', classes + "f(new Named(), new Plain(), 'c')\nf(new Named(), 1)\nmissing()",
+    ['warning TS2345:new Plain()', "TS2345:'c'", 'TS2345:1', 'TS2304:missing'])
+  await check('not an object of a class', classes + "f(1)\nf({ a: 1 })\nf(['a'])\nf(() => 'a')\nf(Named)\nliteral(new Named())\nnumber(new Named())\n// @ts-ignore\nf(new Plain())",
+    ['TS2345:1', 'TS2345:{ a: 1 }', "TS2345:['a']", "TS2345:() => 'a'", 'TS2345:Named', 'TS2345:new Named()', 'TS2345:new Named()'])
+  await check('overloads', classes + "Over.open(new Named())\nOver.open(new Plain(), 1)\nOver.open(new Named(), 'x')\nOver.open(true)",
+    ['warning TS2769:new Plain()', 'TS2769:open', 'TS2345:true'])
+  await check('library class as string', "MASTER.join(MASTER.initText(), MASTER.initObject({}))",
+    ['warning TS2345:MASTER.initText()', 'warning TS2345:MASTER.initObject({})'])
+  await check('strict objects as strings', classes + "f(new Named())\nf(/** @type {Named|undefined} */ (JSON.parse('1')))",
+    ['TS7006:key', "TS2345:(JSON.parse('1'))"], {strict: true})
   await check('strict', 'function f(a) { return a }\nSheets.read()', ['TS7006:a', 'TS18048:Sheets'], {strict: true})
   await check('offsets after rewritten code', "/** @param {string} a */\nfunction f(...a) {}\nvar x = 1, y = 2\nf('a', true)\nmissing()", ['TS2345:true', 'TS2304:missing'])
   await check('ignore comment', '// @ts-ignore\nmissing()', [])

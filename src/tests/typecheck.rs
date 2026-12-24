@@ -1,4 +1,4 @@
-use openidea_plugin::Position;
+use openidea_plugin::{Position, Severity};
 
 use crate::typecheck::{Checker, parts};
 use crate::versions::parse_services;
@@ -31,6 +31,16 @@ fn answers_become_problems() {
     assert_eq!(checker.diagnostics(PATH, text)[0].code.as_deref(), Some("TS2304"));
     checker.changed();
     assert!(checker.needs(PATH, text));
+}
+
+#[test]
+fn warnings_are_not_errors() {
+    let mut checker = Checker::default();
+    checker.waits_for(1, PATH, "f(a, b)");
+    let line = r#"{"id":1,"diagnostics":[{"start":2,"end":3,"code":2345,"message":"no"},{"start":5,"end":6,"code":2345,"message":"cast","warning":true}]}"#;
+    assert_eq!(checker.read(line), Ok(true));
+    let found: Vec<_> = checker.diagnostics(PATH, "f(a, b)").into_iter().map(|d| d.severity).collect();
+    assert_eq!(found, [Severity::Error, Severity::Warning]);
 }
 
 #[test]

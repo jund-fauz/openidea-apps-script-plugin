@@ -4,7 +4,7 @@
  *   node checker.cjs <path of typescript.js>
  * It reads one JSON request per line from stdin and answers each with one JSON line on stdout:
  *   {id, file, project: [path], overlays: {path: text}, types: [path], libraries: [{name, files: [path]}], services, strict}
- *   {id, diagnostics: [{start, end, code, message}]} or {id, error}
+ *   {id, diagnostics: [{start, end, code, message, warning?: true}]} or {id, error}
  */
 const fs = require('fs')
 const path = require('path')
@@ -20,6 +20,8 @@ const CANNOT_FIND_NAME = new Set([2304, 2552])
 const ANY = '/** @type {any} */ (undefined)'
 const VALUE_USED_AS_TYPE = 2749
 const POSSIBLY_UNDEFINED = 18048
+const WRONG_ARGUMENT = 2345
+const NO_OVERLOAD = 2769
 
 const isJs = file => !/\.d\.ts$/.test(file)
 /** TypeScript only reads JavaScript from files called .js. */
@@ -435,6 +437,75 @@ function declareLibrary(name, sources, typeFiles) {
   return value
 }
 
+// ---- Objects passed as strings ----
+
+/** TypeScript only reports the first wrong argument of a call, so each further one takes another round. */
+const MAX_ROUNDS = 10
+
+/** The arguments an error is about: the one it is at, or all of a call that fits no overload. */
+function wrongArguments(source, diagnostic) {
+  const start = diagnostic.start, end = start + diagnostic.length
+  for (let node = ts.getTokenAtPosition(source, start); node; node = node.parent) {
+    if (!ts.isCallExpression(node) && !ts.isNewExpression(node) || !node.arguments) continue
+    const inner = it => ts.isParenthesizedExpression(it) ? inner(it.expression) : it
+    const exact = node.arguments.find(it => [it, inner(it)].some(at => at.getStart(source) === start && at.end === end))
+    if (exact) return [exact]
+    if (diagnostic.code === NO_OVERLOAD && start < node.expression.end && end <= node.arguments.end) return [...node.arguments]
+  }
+  return []
+}
+
+/**
+ * How an argument that doesn't fit becomes a string at run time: 'own' with a toString() of its class, 'default' with
+ * that of Object. Undefined when it isn't an object of a class, or no string is wanted: those stay errors.
+ */
+function stringCast(checker, argument) {
+  if (ts.isSpreadElement(argument)) return undefined
+  const wanted = checker.getContextualType(argument)
+  if (!wanted || !(wanted.isUnion() ? wanted.types : [wanted]).some(it => it.flags & ts.TypeFlags.String)) return undefined
+  const given = checker.getTypeAtLocation(argument)
+  const type = given.isTypeParameter() ? checker.getBaseConstraintOfType(given) ?? given : given
+  const wrong = (type.isUnion() ? type.types : [type]).filter(it => !checker.isTypeAssignableTo(it, wanted))
+  const isInstance = it => it.flags & ts.TypeFlags.Object && it.symbol?.flags & (ts.SymbolFlags.Class | ts.SymbolFlags.Interface) &&
+    !it.getCallSignatures().length && !it.getConstructSignatures().length && !checker.isArrayType(it) && !checker.isTupleType(it)
+  if (!wrong.length || !wrong.every(isInstance)) return undefined
+  const hasOwn = it => checker.getPropertyOfType(it, 'toString')?.declarations?.some(declaration =>
+    !(ts.isInterfaceDeclaration(declaration.parent) && declaration.parent.name.text === 'Object'))
+  const plain = wrong.filter(it => !hasOwn(it))
+  return plain.length ? {kind: 'default', types: plain.map(it => checker.typeToString(it))} : {kind: 'own'}
+}
+
+/**
+ * Accepts objects of classes where a string is wanted, as JavaScript calls their toString(). Without one of their own that
+ * is a warning. The arguments are rewritten as strings and checked again, so the other errors of a call are found too.
+ */
+function acceptStringCasts(name, original, edits, checkAgain, diagnostics) {
+  const warnings = [], seen = new Set()
+  for (let round = 0; round < MAX_ROUNDS; round++) {
+    const program = project.service.getProgram(), source = program.getSourceFile(name), checker = program.getTypeChecker()
+    const added = []
+    for (const diagnostic of diagnostics) {
+      if (diagnostic.code !== WRONG_ARGUMENT && diagnostic.code !== NO_OVERLOAD) continue
+      for (const argument of wrongArguments(source, diagnostic)) {
+        const start = originalOffset(argument.getStart(source), edits), end = originalOffset(argument.end, edits)
+        const key = `${start}:${end}`
+        const cast = seen.has(key) ? undefined : stringCast(checker, argument)
+        if (!cast) continue
+        seen.add(key)
+        added.push({pos: start, end: start, text: '/** @type {string} */ (/** @type {any} */ ('}, {pos: end, end, text: '))'})
+        if (cast.kind === 'default') warnings.push({
+          start, end, code: diagnostic.code, warning: true,
+          message: `Implicitly cast to string: '${cast.types.join("', '")}' has no toString() method of its own.`
+        })
+      }
+    }
+    if (!added.length) break
+    edits = [...edits, ...added].sort((a, b) => a.pos - b.pos || a.end - b.end)
+    diagnostics = checkAgain(applyEdits(original, edits))
+  }
+  return {diagnostics, edits, warnings}
+}
+
 // ---- Requests ----
 
 const project = new Workspace()
@@ -492,8 +563,14 @@ function check(request) {
   if (projectEnums.size === before) diagnostics = project.service.getSemanticDiagnostics(target.name)
   else run()
 
+  const accepted = acceptStringCasts(target.name, target.text, edits.get(target.name) || [], text => {
+    texts.set(target.name, text)
+    project.update(texts, options)
+    return project.service.getSemanticDiagnostics(target.name)
+  }, diagnostics)
+  diagnostics = accepted.diagnostics
+  const fileEdits = accepted.edits
   const source = project.service.getProgram().getSourceFile(target.name)
-  const fileEdits = edits.get(target.name) || []
   const services = new Set(request.services || [])
   return diagnostics.filter(it => it.category === ts.DiagnosticCategory.Error && it.start !== undefined).filter(it => {
     const text = source.text.slice(it.start, it.start + it.length)
@@ -506,7 +583,7 @@ function check(request) {
     end: originalOffset(it.start + it.length, fileEdits),
     code: it.code,
     message: ts.flattenDiagnosticMessageText(it.messageText, '\n')
-  }))
+  })).concat(accepted.warnings).sort((a, b) => a.start - b.start)
 }
 
 require('readline').createInterface({input: process.stdin}).on('line', line => {

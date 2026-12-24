@@ -68,6 +68,9 @@ pub struct TypeError {
     pub end: usize,
     pub code: u32,
     pub message: String,
+    /// It works, but probably not as meant.
+    #[serde(default)]
+    pub warning: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -332,5 +335,6 @@ fn position(text: &[u16], offset: usize) -> Position {
 
 fn to_diagnostic(error: &TypeError, text: &[u16]) -> Diagnostic {
     let range = Range { start: position(text, error.start), end: position(text, error.end.max(error.start)) };
-    Diagnostic::new(range, Severity::Error, error.message.clone()).code(format!("TS{}", error.code))
+    let severity = if error.warning { Severity::Warning } else { Severity::Error };
+    Diagnostic::new(range, severity, error.message.clone()).code(format!("TS{}", error.code))
 }

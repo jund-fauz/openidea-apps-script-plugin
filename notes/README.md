@@ -23,10 +23,11 @@
 | [0011](decisions/0011-mode-cek-tipe-dan-pemilih-berkas.md) | Mode cek tipe, pemilih banyak berkas, dan Apply di dialog | Berlaku |
 | [0012](decisions/0012-salinan-library-mengikuti-checker.md) | Salinan library untuk language server mengikuti `checker.cjs` | Berlaku; dilengkapi oleh 0013 |
 | [0013](decisions/0013-kelas-dengan-key-saat-jalan.md) | Kelas yang menulis `this[key]` punya anggota dengan nama apa pun | Berlaku |
+| [0014](decisions/0014-objek-sebagai-string.md) | Objek kelas boleh dipakai sebagai argumen string | Berlaku |
 
 ## Jurnal
 
-- [2026-12-24](journal/2026-12-24.md): key hasil `initObject` tidak lagi error, 0.12.1
+- [2026-12-24](journal/2026-12-24.md): key hasil `initObject` tidak lagi error, 0.12.1; objek kelas sebagai argumen string, 0.13.0
 - [2026-12-23](journal/2026-12-23.md): import dari `appsscript.json`, 0.6.0; ikon plugin, 0.7.0; tanpa `jsconfig.json`, 0.8.0; schema dari paket JSR, 0.9.0; cek tipe dengan compiler TypeScript, 0.10.0; dialog, perilaku dan tipe seperti plugin WebStorm, 0.11.0; sisa dialog dan tipe, 0.12.0
 - [2026-12-22](journal/2026-12-22.md): versi library, sambungan otomatis, 0.3.0; ID baru, 0.4.0; siap registry, 0.5.0
 - [2026-12-21](journal/2026-12-21.md): port pertama, 0.1.0; tipe dibawa plugin, 0.2.0
