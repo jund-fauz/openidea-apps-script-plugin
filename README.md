@@ -1,6 +1,6 @@
 # Apps Script Environment for OpenIDEA
 
-Google Apps Script support, switched on per project. The counterpart of the JetBrains plugin
+Google Apps Script support, switched on per project. The successor of the abandoned WebStorm plugin
 [`app-script-toggle-plugin`](https://github.com/jund-fauz/app-script-toggle-plugin). Needs OpenIDEA with plugin API 1.26
 (0.1.63, or a nightly from 2026-12-22 on).
 
