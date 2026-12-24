@@ -1,6 +1,6 @@
 """Joins @types/google-apps-script into the one file the plugin carries. The schemas of
 https://jsr.io/@jund-fauz/google-apps-script-types come first: they replace its older ones, and add
-what it lacks. Optional parameters of advanced services are from Google (advanced-options.py).
+what it lacks. So do its methods of advanced services and their options (advanced-options.py).
 
 Usage: python assets/bundle-types.py [<folder of @types/google-apps-script> [<version on JSR>]]
 Without a folder, the file as it is gets the latest schemas, and the optional parameters it lacks.
@@ -11,6 +11,7 @@ import pathlib
 import re
 import sys
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 source = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else None
 target = pathlib.Path(__file__).parent / "google-apps-script.d.ts"
@@ -35,11 +36,37 @@ def add(file):
 
 
 PACKAGE = "https://jsr.io/@jund-fauz/google-apps-script-types"
-# entrypoint of the package, and the namespace its schemas are in
-SCHEMAS = {"sheets_v4": ["GoogleAppsScript", "Sheets", "Schema"], "drive_v3": ["GoogleAppsScript", "Drive_v3", "Drive", "V3", "Schema"]}
+# entrypoint of the package, and the service it is in the types
+APIS = {
+    "admin_directory_v1": "AdminDirectory",
+    "admin_reports_v1": "AdminReports",
+    "bigquery_v2": "BigQuery",
+    "calendar_v3": "Calendar",
+    "classroom_v1": "Classroom",
+    "docs_v1": "Docs",
+    "drive_v2": "Drive",
+    "drive_v3": "Drive_v3",
+    "gmail_v1": "Gmail",
+    "licensing_v1": "AdminLicenseManager",
+    "people_v1": "People",
+    "reseller_v1": "AdminReseller",
+    "sheets_v4": "Sheets",
+    "slides_v1": "Slides",
+    "tagmanager_v2": "TagManager",
+    "tasks_v1": "Tasks",
+    "youtube_v3": "YouTube",
+    "youtubeanalytics_v2": "YouTubeAnalytics",
+    "youtubepartner_v1": "YoutubePartner",
+}
+# the interfaces with the methods, where they have another name than the namespace
+ROOTS = {"Drive": "Drive_v2", "Drive_v3": "Drive"}
 STEP = 4
 # Apps Script gives bytes where the REST API, which the package describes, has a base64 string
-KEPT = {("FileContentHintsThumbnail", "image")}
+BYTES = "Byte[]"
+
+
+def namespaces(service):
+    return ["GoogleAppsScript", *(["Drive_v3", "Drive", "V3"] if service == "Drive_v3" else [service]), "Schema"]
 
 
 def fetch(path):
@@ -58,15 +85,17 @@ def block(text, start, end, head, indent):
 
 
 def schemas(text):
-    """The interfaces of an entrypoint: their comment, and their properties with comments."""
+    """The schemas of an entrypoint: their comment, and their properties with comments."""
     interface = re.compile(r"^((?:/\*\*(?:(?!\*/).)*\*/\n)?)export interface (\w+) \{\n(.*?)^\}", re.M | re.S)
     property = re.compile(r"(?:^  /\*\*(?:(?!\*/).)*\*/\n)?^  (['\"]?[\w$.-]+['\"]?)\?: [^\n]*\n(?:^(?:   [^\n]*|  [)}\]][^\n]*)\n)*", re.M | re.S)
     out = {}
     for comment, name, body in interface.findall(text):
+        # the methods, which advanced-options.py adds
+        if name == "Service" or re.search(r"\* (?:Methods|Optional parameters) of `", comment):
+            continue
         found = [(m[1].strip("'\""), m[0]) for m in re.finditer(property, body)]
         assert "".join(p for _, p in found) == body, name
         out[name] = (comment, found)
-    assert len(out) == len(re.findall("^export ", text, re.M))
     return out
 
 
@@ -94,7 +123,7 @@ def members(text, start, end, depth):
     return out
 
 
-def with_schemas(text, entrypoint, namespaces):
+def with_schemas(text, entrypoint, source, namespaces):
     """The types with the schemas of the entrypoint. What only the types have stays as it is."""
     # each namespace may be declared more than once: find the ones that nest
     ranges = [(0, len(text))]
@@ -106,11 +135,12 @@ def with_schemas(text, entrypoint, namespaces):
                 found.append(inside)
                 start = inside[1]
         ranges = found
-    ((start, end),) = ranges
+    # what is new goes to the first; BigQuery has two
+    start, end = ranges[0]
     depth = len(namespaces) * STEP
     edits, fields, replaced, added = [], 0, 0, 0
-    for name, (comment, properties) in schemas(fetch(f"{version_on_jsr}/src/{entrypoint}.ts")).items():
-        inside = block(text, start, end, f"interface {name}", depth)
+    for name, (comment, properties) in schemas(source).items():
+        inside = next(filter(None, (block(text, *r, f"interface {name}", depth) for r in ranges)), None)
         if not inside:
             body = "".join(p for _, p in properties)
             edits.append((end, end, indented(f"{comment}interface {name} {{\n{body}}}\n", depth)))
@@ -118,7 +148,7 @@ def with_schemas(text, entrypoint, namespaces):
             continue
         known = members(text, *inside, depth + STEP)
         for key, property in properties:
-            if (name, key) in KEPT and key in known:
+            if key in known and BYTES in text[slice(*known[key])]:
                 continue
             new = indented(re.sub("^  ", "", property, flags=re.M), depth + STEP)
             at = known.get(key, (inside[1], inside[1]))
@@ -126,6 +156,9 @@ def with_schemas(text, entrypoint, namespaces):
                 edits.append((*at, new))
                 replaced += key in known
                 fields += key not in known
+    for name, ty in re.findall(r"^export type (\w+) = (.+)$", source, re.M):
+        if not re.search(rf"^ {{{depth}}}(?:interface|type) {name}\b", "".join(text[slice(*r)] for r in ranges), re.M):
+            edits.append((end, end, f"{' ' * depth}type {name} = {ty};\n"))
     # from the end, so that the positions hold; those at the same place in their order
     for at, to, new in reversed(sorted(edits, key=lambda e: e[:2])):
         text = text[:at] + new + text[to:]
@@ -142,10 +175,16 @@ if source:
 else:
     header, types = target.read_text(encoding="utf-8").split("\n*/\n", 1)
     version, notice = re.match(r"/\*\n\S+ (\S+), joined into one file\.\n\n(.*)\n\n[^\n]*@jund-fauz/", header, re.S).groups()
-for entrypoint, namespaces in SCHEMAS.items():
-    types = with_schemas(types, entrypoint, namespaces)
-types = importlib.import_module("advanced-options").with_options(types)
-more = f"""The schemas of Sheets and Drive are from @jund-fauz/google-apps-script-types {version_on_jsr}
+with ThreadPoolExecutor(6) as pool:
+    sources = dict(zip(APIS, pool.map(lambda api: fetch(f"{version_on_jsr}/src/{api}.ts"), APIS)))
+apis = {}
+for entrypoint, service in APIS.items():
+    source = sources[entrypoint]
+    aliases = re.findall(r"^export type (\w+) = (.+)$", source, re.M)
+    types = with_schemas(types, entrypoint, source, namespaces(service))
+    apis[service] = (namespaces(service), ROOTS.get(service, service), source, {*schemas(source), *(name for name, _ in aliases)})
+types = importlib.import_module("advanced-options").with_options(types, apis)
+more = f"""Schemas and options of the advanced services are from @jund-fauz/google-apps-script-types {version_on_jsr}
 ({PACKAGE}), under the Mozilla Public License 2.0:
 https://mozilla.org/MPL/2.0/"""
 text = f"/*\n@types/google-apps-script {version}, joined into one file.\n\n{notice}\n\n{more}\n*/\n{types}"

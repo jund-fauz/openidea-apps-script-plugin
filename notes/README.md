@@ -28,14 +28,15 @@
 | [0016](decisions/0016-nomor-build-yang-belum-dirilis.md) | Build yang belum dirilis bernomor `-dev.N` | Berlaku |
 | [0017](decisions/0017-fungsi-es2025-sintaks-es2020.md) | Fungsi sampai ES2025, sintaks sampai ES2020 | Berlaku |
 | [0018](decisions/0018-layanan-lanjutan-google.md) | Layanan lanjutan Google dipilih di dialog | Sebagian digantikan 0019 |
-| [0019](decisions/0019-default-layanan-ikut-editor.md) | Default layanan lanjutan ikut editor Apps Script | Berlaku |
+| [0019](decisions/0019-default-layanan-ikut-editor.md) | Default layanan lanjutan ikut editor Apps Script | Berlaku; poin 5 digantikan 0023 |
 | [0020](decisions/0020-layanan-belum-aktif-error.md) | Layanan yang dipakai tetapi belum aktif adalah error | Berlaku |
 | [0021](decisions/0021-number-untuk-method-string.md) | Number untuk method string bawaan JavaScript hanya peringatan | Berlaku |
 | [0022](decisions/0022-plugin-webstorm-ditinggalkan.md) | Plugin WebStorm ditinggalkan, fokus ke OpenIDEA | Berlaku |
+| [0023](decisions/0023-tipe-dari-paket-pengguna.md) | Tipe layanan lanjutan dari paket pengguna | Berlaku |
 
 ## Jurnal
 
-- [2026-12-24](journal/2026-12-24.md): key hasil `initObject` tidak lagi error, 0.8.0-dev.8; objek kelas sebagai argumen string, 0.8.0-dev.9; mencentang library menambahkannya ke `appsscript.json`, 0.8.0-dev.10; nomor `-dev.N`; fungsi ES2025 dan sintaks ES2020, 0.8.0-dev.11; layanan lanjutan Google, 0.8.0-dev.12; number untuk method string, 0.8.0-dev.14; plugin WebStorm ditinggalkan
+- [2026-12-24](journal/2026-12-24.md): key hasil `initObject` tidak lagi error, 0.8.0-dev.8; objek kelas sebagai argumen string, 0.8.0-dev.9; mencentang library menambahkannya ke `appsscript.json`, 0.8.0-dev.10; nomor `-dev.N`; fungsi ES2025 dan sintaks ES2020, 0.8.0-dev.11; layanan lanjutan Google, 0.8.0-dev.12; number untuk method string, 0.8.0-dev.14; tipe dari paket pengguna, 0.8.0-dev.15; plugin WebStorm ditinggalkan
 - [2026-12-23](journal/2026-12-23.md): import dari `appsscript.json`, 0.6.0; ikon plugin, 0.7.0; tanpa `jsconfig.json`, 0.8.0-dev.1; schema dari paket JSR, 0.8.0-dev.2; cek tipe dengan compiler TypeScript, 0.8.0-dev.5; dialog, perilaku dan tipe seperti plugin WebStorm, 0.8.0-dev.6; sisa dialog dan tipe, 0.8.0-dev.7
 - [2026-12-22](journal/2026-12-22.md): versi library, sambungan otomatis, 0.3.0; ID baru, 0.4.0; siap registry, 0.5.0
 - [2026-12-21](journal/2026-12-21.md): port pertama, 0.1.0; tipe dibawa plugin, 0.2.0

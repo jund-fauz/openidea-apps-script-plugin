@@ -1,7 +1,7 @@
 # 0019: Default layanan lanjutan ikut editor Apps Script
 
 - **Tanggal:** 2026-12-24
-- **Status:** Diterima
+- **Status:** Diterima; poin 5 digantikan oleh [0023](0023-tipe-dari-paket-pengguna.md)
 - **Menggantikan:** sebagian [0018](0018-layanan-lanjutan-google.md) (sumber daftar dan default, tipe Drive v2)
 
 ## Konteks
