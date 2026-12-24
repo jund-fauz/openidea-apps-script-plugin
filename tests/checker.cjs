@@ -123,6 +123,11 @@ class Made {
     ['TS2345:1', 'TS2345:{ a: 1 }', "TS2345:['a']", "TS2345:() => 'a'", 'TS2345:Named', 'TS2345:new Named()', 'TS2345:new Named()'])
   await check('overloads', classes + "Over.open(new Named())\nOver.open(new Plain(), 1)\nOver.open(new Named(), 'x')\nOver.open(true)",
     ['warning TS2769:new Plain()', 'TS2769:open', 'TS2345:true'])
+  await check('numbers for string methods', classes + "'a'.replaceAll('a', 5)\n'a'.replaceAll(1, 2)\n'a'.replace(/a/, 5)\n'a'.includes(1)\n'a'.concat('b', 1)\n'a'.padStart(5, 0)\n/** @type {number|string} */\nconst id = JSON.parse('1')\n'a'.startsWith(id)\n'a'.replaceAll('a', new Named())\n'a'.replaceAll('a', new Plain())\n'a'.replaceAll('a', true)\n'a'.at('1')",
+    ['warning TS2769:5', 'warning TS2769:1', 'warning TS2769:2', 'warning TS2769:5', 'warning TS2345:1', 'warning TS2345:1', 'warning TS2345:0',
+      'warning TS2345:id', 'warning TS2769:new Plain()', 'TS2769:true', "TS2345:'1'"])
+  await check('numbers for other methods', "class Text { includes(/** @type {string} */ a) {} }\nnew Text().includes(1)\nconst { log } = { log: (/** @type {string} */ a) => a }\nlog(1)",
+    ['TS2345:1', 'TS2345:1'])
   await check('library class as string', "MASTER.join(MASTER.initText(), MASTER.initObject({}))",
     ['warning TS2345:MASTER.initText()', 'warning TS2345:MASTER.initObject({})'])
   await check('strict objects as strings', classes + "f(new Named())\nf(/** @type {Named|undefined} */ (JSON.parse('1')))",

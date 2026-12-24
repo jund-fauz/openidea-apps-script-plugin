@@ -23,17 +23,18 @@
 | [0011](decisions/0011-mode-cek-tipe-dan-pemilih-berkas.md) | Mode cek tipe, pemilih banyak berkas, dan Apply di dialog | Berlaku |
 | [0012](decisions/0012-salinan-library-mengikuti-checker.md) | Salinan library untuk language server mengikuti `checker.cjs` | Berlaku; dilengkapi oleh 0013 |
 | [0013](decisions/0013-kelas-dengan-key-saat-jalan.md) | Kelas yang menulis `this[key]` punya anggota dengan nama apa pun | Berlaku |
-| [0014](decisions/0014-objek-sebagai-string.md) | Objek kelas boleh dipakai sebagai argumen string | Berlaku |
+| [0014](decisions/0014-objek-sebagai-string.md) | Objek kelas boleh dipakai sebagai argumen string | Berlaku; dilengkapi oleh 0021 |
 | [0015](decisions/0015-centang-menambah-ke-appsscript-json.md) | Mencentang library menambahkannya ke `appsscript.json` | Berlaku |
 | [0016](decisions/0016-nomor-build-yang-belum-dirilis.md) | Build yang belum dirilis bernomor `-dev.N` | Berlaku |
 | [0017](decisions/0017-fungsi-es2025-sintaks-es2020.md) | Fungsi sampai ES2025, sintaks sampai ES2020 | Berlaku |
 | [0018](decisions/0018-layanan-lanjutan-google.md) | Layanan lanjutan Google dipilih di dialog | Sebagian digantikan 0019 |
 | [0019](decisions/0019-default-layanan-ikut-editor.md) | Default layanan lanjutan ikut editor Apps Script | Berlaku |
 | [0020](decisions/0020-layanan-belum-aktif-error.md) | Layanan yang dipakai tetapi belum aktif adalah error | Berlaku |
+| [0021](decisions/0021-number-untuk-method-string.md) | Number untuk method string bawaan JavaScript hanya peringatan | Berlaku |
 
 ## Jurnal
 
-- [2026-12-24](journal/2026-12-24.md): key hasil `initObject` tidak lagi error, 0.8.0-dev.8; objek kelas sebagai argumen string, 0.8.0-dev.9; mencentang library menambahkannya ke `appsscript.json`, 0.8.0-dev.10; nomor `-dev.N`; fungsi ES2025 dan sintaks ES2020, 0.8.0-dev.11; layanan lanjutan Google, 0.8.0-dev.12
+- [2026-12-24](journal/2026-12-24.md): key hasil `initObject` tidak lagi error, 0.8.0-dev.8; objek kelas sebagai argumen string, 0.8.0-dev.9; mencentang library menambahkannya ke `appsscript.json`, 0.8.0-dev.10; nomor `-dev.N`; fungsi ES2025 dan sintaks ES2020, 0.8.0-dev.11; layanan lanjutan Google, 0.8.0-dev.12; number untuk method string, 0.8.0-dev.14
 - [2026-12-23](journal/2026-12-23.md): import dari `appsscript.json`, 0.6.0; ikon plugin, 0.7.0; tanpa `jsconfig.json`, 0.8.0-dev.1; schema dari paket JSR, 0.8.0-dev.2; cek tipe dengan compiler TypeScript, 0.8.0-dev.5; dialog, perilaku dan tipe seperti plugin WebStorm, 0.8.0-dev.6; sisa dialog dan tipe, 0.8.0-dev.7
 - [2026-12-22](journal/2026-12-22.md): versi library, sambungan otomatis, 0.3.0; ID baru, 0.4.0; siap registry, 0.5.0
 - [2026-12-21](journal/2026-12-21.md): port pertama, 0.1.0; tipe dibawa plugin, 0.2.0

@@ -58,6 +58,7 @@ shows the `extends` line that adds the types to it. Versions before 0.8.0 made a
 - Type checking with the TypeScript compiler: open `.js` and `.gs` files are checked against their JSDoc, Google's
   services, the libraries and the script's other files. Errors have TypeScript's codes, such as `TS2322`.
   An object of a class may be passed as a string: with a `toString()` of its own without a problem, else with a warning.
+  So may a number for a method of strings such as `replaceAll`, with a warning.
 - JSDoc string enums: in `{MergeAll|MergeVertically}` names nothing declares are strings, and names of string constants
   stand for their value. Values are completed and checked.
 - Rest parameters their function flattens (`items.flat()`) accept arrays; wrong items and unknown keys are reported, and

@@ -458,11 +458,21 @@ function wrongArguments(source, diagnostic) {
   return []
 }
 
+/** Whether an argument is for a method of JavaScript's own strings: these turn it into a string before using it. */
+function isForStringMethod(program, argument) {
+  const callee = argument.parent.expression
+  if (!ts.isCallExpression(argument.parent) || !ts.isPropertyAccessExpression(callee)) return false
+  return !!program.getTypeChecker().getSymbolAtLocation(callee.name)?.declarations?.some(it =>
+    ts.isInterfaceDeclaration(it.parent) && it.parent.name.text === 'String' && program.isSourceFileDefaultLibrary(it.getSourceFile()))
+}
+
 /**
- * How an argument that doesn't fit becomes a string at run time: 'own' with a toString() of its class, 'default' with
- * that of Object. Undefined when it isn't an object of a class, or no string is wanted: those stay errors.
+ * What to warn about when an argument that doesn't fit becomes a string at run time; empty when its class has a toString()
+ * for that. Undefined when it stays an error: no string is wanted, or it is neither an object of a class nor a number for
+ * a method that is known to turn it into a string.
  */
-function stringCast(checker, argument) {
+function stringCast(program, argument) {
+  const checker = program.getTypeChecker()
   if (ts.isSpreadElement(argument)) return undefined
   const wanted = checker.getContextualType(argument)
   if (!wanted || !(wanted.isUnion() ? wanted.types : [wanted]).some(it => it.flags & ts.TypeFlags.String)) return undefined
@@ -471,34 +481,39 @@ function stringCast(checker, argument) {
   const wrong = (type.isUnion() ? type.types : [type]).filter(it => !checker.isTypeAssignableTo(it, wanted))
   const isInstance = it => it.flags & ts.TypeFlags.Object && it.symbol?.flags & (ts.SymbolFlags.Class | ts.SymbolFlags.Interface) &&
     !it.getCallSignatures().length && !it.getConstructSignatures().length && !checker.isArrayType(it) && !checker.isTupleType(it)
-  if (!wrong.length || !wrong.every(isInstance)) return undefined
+  const numbers = wrong.filter(it => it.flags & ts.TypeFlags.NumberLike), objects = wrong.filter(isInstance)
+  if (!wrong.length || numbers.length + objects.length < wrong.length) return undefined
+  if (numbers.length && !isForStringMethod(program, argument)) return undefined
   const hasOwn = it => checker.getPropertyOfType(it, 'toString')?.declarations?.some(declaration =>
     !(ts.isInterfaceDeclaration(declaration.parent) && declaration.parent.name.text === 'Object'))
-  const plain = wrong.filter(it => !hasOwn(it))
-  return plain.length ? {kind: 'default', types: plain.map(it => checker.typeToString(it))} : {kind: 'own'}
+  const plain = objects.filter(it => !hasOwn(it)).map(it => checker.typeToString(it))
+  const reasons = []
+  if (numbers.length) reasons.push('this is a number')
+  if (plain.length) reasons.push(`'${plain.join("', '")}' has no toString() method of its own`)
+  return reasons
 }
 
 /**
  * Accepts objects of classes where a string is wanted, as JavaScript calls their toString(). Without one of their own that
- * is a warning. The arguments are rewritten as strings and checked again, so the other errors of a call are found too.
+ * is a warning, and so is a number for a method of strings. The arguments are rewritten as strings and checked again, so the other errors of a call are found too.
  */
 function acceptStringCasts(name, original, edits, checkAgain, diagnostics) {
   const warnings = [], seen = new Set()
   for (let round = 0; round < MAX_ROUNDS; round++) {
-    const program = project.service.getProgram(), source = program.getSourceFile(name), checker = program.getTypeChecker()
+    const program = project.service.getProgram(), source = program.getSourceFile(name)
     const added = []
     for (const diagnostic of diagnostics) {
       if (diagnostic.code !== WRONG_ARGUMENT && diagnostic.code !== NO_OVERLOAD) continue
       for (const argument of wrongArguments(source, diagnostic)) {
         const start = originalOffset(argument.getStart(source), edits), end = originalOffset(argument.end, edits)
         const key = `${start}:${end}`
-        const cast = seen.has(key) ? undefined : stringCast(checker, argument)
+        const cast = seen.has(key) ? undefined : stringCast(program, argument)
         if (!cast) continue
         seen.add(key)
         added.push({pos: start, end: start, text: '/** @type {string} */ (/** @type {any} */ ('}, {pos: end, end, text: '))'})
-        if (cast.kind === 'default') warnings.push({
+        if (cast.length) warnings.push({
           start, end, code: diagnostic.code, warning: true,
-          message: `Implicitly cast to string: '${cast.types.join("', '")}' has no toString() method of its own.`
+          message: `Implicitly cast to string: ${cast.join(', and ')}.`
         })
       }
     }
