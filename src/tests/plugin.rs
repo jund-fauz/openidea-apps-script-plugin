@@ -401,7 +401,8 @@ fn enabling_gives_the_types_to_the_language_server() {
     let host = host();
     let mut main = enabled(&host);
     let set = host.script_libraries().unwrap();
-    assert_eq!((set.lib, set.shared_globals), (vec!["ES2020".to_owned()], true));
+    assert_eq!((set.lib, set.shared_globals), (crate::typings::LIBS.map(String::from).to_vec(), true));
+    assert!(library(&host, "/es2025.d.ts").unwrap().contains("symmetricDifference"));
     assert!(library(&host, ".MASTER.js").unwrap().contains("return { Box, response }"));
     // the project's own copy of the types comes first
     assert!(set.files.contains(&format!("{ROOT}/{TYPES}/index.d.ts")));
@@ -1761,4 +1762,23 @@ fn a_manifest_that_may_not_be_written_keeps_the_settings_open() {
     assert_eq!(page.save(&mut main, &host)["op"], "problem");
     // nothing is saved by halves
     assert_eq!(stored()[0].name, "MASTER");
+}
+
+#[test]
+fn newer_syntax_is_a_problem_in_files_apps_script_gets() {
+    let host = host();
+    let mut main = enabled(&host);
+    let found = |h: &MockHost, path: &str| messages(h, path).iter().any(|m| m.contains("up to ES2020"));
+    let path = open(&mut main, &host, "Kode.js", "let a\na ??= 1");
+    assert!(found(&host, &path));
+    // the environment's own switch is the only one
+    run(&mut main, &host, "disable", None);
+    assert!(!found(&host, &path));
+    // tools next to the script's folder are not pushed
+    host.add_file(&format!("{ROOT}/src/appsscript.json"), "{}");
+    run(&mut main, &host, "enable", None);
+    let tool = open(&mut main, &host, "tools/build.js", "let a\na ??= 1");
+    let code = open(&mut main, &host, "src/Kode.js", "let b\nb ??= 1");
+    assert!(!found(&host, &tool));
+    assert!(found(&host, &code));
 }

@@ -18,7 +18,7 @@ const config = own
       allowJs: true, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext,
       moduleResolution: ts.ModuleResolutionKind.Node10, allowNonTsExtensions: true, jsx: ts.JsxEmit.Preserve,
       allowSyntheticDefaultImports: true, strictNullChecks: true, strictFunctionTypes: true,
-      moduleDetection: ts.ModuleDetectionKind.Legacy, lib: ['lib.es2020.d.ts'],
+      moduleDetection: ts.ModuleDetectionKind.Legacy, lib: [2020, 2021, 2022, 2023, 2024].map(year => `lib.es${year}.d.ts`),
     },
   }
 const service = ts.createLanguageService({
@@ -54,6 +54,12 @@ const type = name => {
   const info = service.getQuickInfoAtPosition(kode, text.indexOf(name))
   return ts.displayPartsToString(info?.displayParts).replace(/^(const|function|\(parameter\)) /, '')
 }
+open('Modern.js')
+for (const [name, wanted] of [['sortedNames', 'string[]'], ['joinedSets', 'Set<number>'], ['firstTwo', 'number[]'], ['escaped', 'string'],
+  ['tried', 'Promise<number>'], ['halves', /^Float16Array/], ['replaced', 'string'], ['lasting', 'string'], ['grouped', /Partial<Record<.*number\[\]>>/]]) {
+  check('ES2025: ' + name, type(name).replace(/^[^:]*: /, ''), t => wanted.test ? wanted.test(t) : t === wanted)
+}
+open('Kode.js')
 check('instance of a library class', type('storage ='), t => /: .*Storage$/.test(t))
 check('method of a library class', type('text ='), own ? 'text: string' : 'text: string | null')
 check('callback of a generic class', type('name =>'), 'name: string')

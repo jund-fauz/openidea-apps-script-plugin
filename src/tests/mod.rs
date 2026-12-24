@@ -12,6 +12,7 @@ mod imports;
 mod insight;
 mod plugin;
 mod speed;
+mod syntax;
 mod typecheck;
 mod typings;
 mod versions;

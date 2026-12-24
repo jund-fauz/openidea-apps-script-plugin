@@ -367,15 +367,16 @@ pub fn base_label(project: &Project) -> &'static str {
     if has_base_types(project) { OWN_LABEL } else { typings::BUNDLED_LABEL }
 }
 
-/// Puts the types that come with the plugin where the language server can read them.
-pub fn write_bundled_types(folder: &str) {
-    let path = format!("{folder}/{}", typings::BUNDLED_NAME);
-    if host::fs::stat(&path).is_ok_and(|s| s.size == typings::BUNDLED.len() as u64) {
-        return;
+/// Puts types that come with the plugin where the language server can read them, and returns the path.
+pub fn write_bundled(folder: &str, name: &str, text: &str) -> String {
+    let path = format!("{folder}/{name}");
+    if host::fs::stat(&path).is_ok_and(|s| s.size == text.len() as u64) {
+        return path;
     }
-    if let Err(e) = host::fs::write_file(&path, typings::BUNDLED) {
+    if let Err(e) = host::fs::write_file(&path, text) {
         host::log(openidea_plugin::LogLevel::Warn, &format!("{path}: {e}"));
     }
+    path
 }
 
 fn bundled_types() -> Vec<Rc<File>> {

@@ -6,6 +6,7 @@ use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType, Span};
 
 use crate::ast::{Comment, FnKind, Id, Keyword, Kind, Node, Pattern, Tree, type_params};
+use crate::syntax;
 
 /// `None` when the text has an error the parser can't recover from.
 pub fn parse(text: &str, declaration_file: bool) -> Option<Tree> {
@@ -45,7 +46,8 @@ pub fn parse(text: &str, declaration_file: bool) -> Option<Tree> {
             }
         })
         .collect();
-    let mut tree = Tree { text: text.to_owned(), nodes: c.nodes, root, comments, prologue_end };
+    let newer = if declaration_file { Vec::new() } else { syntax::find(program, text) };
+    let mut tree = Tree { text: text.to_owned(), nodes: c.nodes, root, comments, prologue_end, newer };
     tree.nodes[root as usize].parent = root;
     for id in tree.ids() {
         for child in tree.children(id) {

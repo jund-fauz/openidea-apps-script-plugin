@@ -1,6 +1,7 @@
 //! An owned, simplified syntax tree of one JavaScript (or `.d.ts`) file. oxc's own tree borrows
 //! from an arena, which can't be cached between calls; this one can, and has parent links.
 
+use crate::syntax::Newer;
 use oxc_ast::ast::{BindingPattern, TSTypeParameterDeclaration};
 
 pub type Id = u32;
@@ -103,6 +104,8 @@ pub struct Tree {
     pub comments: Vec<Comment>,
     /// End of the hashbang or the last directive (`"use strict"`); 0 without any.
     pub prologue_end: u32,
+    /// Syntax that Apps Script doesn't have.
+    pub newer: Vec<Newer>,
 }
 
 impl Tree {

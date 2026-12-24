@@ -55,7 +55,7 @@ let id = 0, failed = 0
 async function check(name, code, wanted, {strict = false, other} = {}) {
   const file = `${dir}/Code${++id}.js`, overlays = {[file]: code}
   if (other) overlays[`${dir}/Other.js`] = other
-  const request = {id, file, project: Object.keys(overlays), types: [types], libraries: [{name: 'MASTER', files: [master]}], services: [], strict, overlays}
+  const request = {id, file, project: Object.keys(overlays), types: [types, `${assets}/es2025.d.ts`], libraries: [{name: 'MASTER', files: [master]}], services: [], strict, overlays}
   const answer = await new Promise(done => { waiting.set(id, done); child.stdin.write(JSON.stringify(request) + '\n') })
   const found = answer.error ?? answer.diagnostics.map(d => `${d.warning ? 'warning ' : ''}TS${d.code}:${code.slice(d.start, d.end)}`)
   const ok = JSON.stringify(found) === JSON.stringify(wanted)
@@ -112,6 +112,8 @@ class Made {
     ['TS7006:key', "TS2345:(JSON.parse('1'))"], {strict: true})
   await check('strict', 'function f(a) { return a }\nSheets.read()', ['TS7006:a', 'TS18048:Sheets'], {strict: true})
   await check('offsets after rewritten code', "/** @param {string} a */\nfunction f(...a) {}\nvar x = 1, y = 2\nf('a', true)\nmissing()", ['TS2345:true', 'TS2304:missing'])
+  await check('functions of ES2025', "new Set([1]).union(new Set(['a'])).size.nope\nIterator.from([1]).take(1).toArray().nope\nRegExp.escape(1)\n;[2, 1].toSorted().nope\nnew Intl.DurationFormat('en').nope",
+    ['TS2339:nope', 'TS2339:nope', 'TS2345:1', 'TS2339:nope', 'TS2339:nope'])
   await check('ignore comment', '// @ts-ignore\nmissing()', [])
   child.stdin.end()
   fs.rmSync(dir, {recursive: true})

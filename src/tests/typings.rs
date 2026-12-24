@@ -2,7 +2,7 @@
 
 use super::checks::{REQUESTS, requests};
 use super::{Fixture, file};
-use crate::typings::{BUNDLED, BUNDLED_NAME, base_config, generate, is_own_jsconfig};
+use crate::typings::{BUNDLED, BUNDLED_NAME, ES2025, ES2025_NAME, LIBS, base_config, generate, is_own_jsconfig};
 
 const LIBRARY: &str = "class Storage {
   /**
@@ -204,7 +204,7 @@ fn other_declarations_of_a_library_are_kept() {
 fn the_configuration_to_extend_lists_the_libraries() {
     let config: serde_json::Value = serde_json::from_str(&base_config(&["C:/data/p1.MASTER.js".into()])).unwrap();
     assert_eq!(config["files"], serde_json::json!(["C:/data/p1.MASTER.js"]));
-    assert_eq!(config["compilerOptions"]["lib"], serde_json::json!(["ES2020"]));
+    assert_eq!(config["compilerOptions"]["lib"], serde_json::json!(LIBS));
     assert_eq!(base_config(&[]), "{}\n");
 }
 
@@ -266,5 +266,7 @@ fn write_for_typescript() {
     } else {
         files.push(format!("{out}/{}", crate::environment::BASE_INDEX));
     }
+    std::fs::write(format!("{out}/{ES2025_NAME}"), ES2025).unwrap();
+    files.push(format!("{out}/{ES2025_NAME}"));
     std::fs::write(format!("{out}/p1.base.json"), base_config(&files)).unwrap();
 }

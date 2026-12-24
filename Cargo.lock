@@ -304,13 +304,15 @@ dependencies = [
 
 [[package]]
 name = "openidea-plugin-apps-script"
-version = "0.8.0-dev.10"
+version = "0.8.0-dev.11"
 dependencies = [
  "openidea-plugin",
  "oxc_allocator",
  "oxc_ast",
+ "oxc_ast_visit",
  "oxc_parser",
  "oxc_span",
+ "oxc_syntax",
  "serde",
  "serde_json",
 ]

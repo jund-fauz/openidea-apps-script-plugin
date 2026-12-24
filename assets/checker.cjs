@@ -28,6 +28,8 @@ const isJs = file => !/\.d\.ts$/.test(file)
 const toScript = file => file.endsWith('.gs') ? file + '.js' : file
 
 const libFolder = path.dirname(process.argv[2])
+/** Types of ES2025 that the plugin may send along: TypeScript has them itself from 6.0 on. */
+const isKnownType = file => lib !== 'lib.es2025.d.ts' || path.basename(file) !== 'es2025.d.ts'
 /** The Apps Script runtime has the API of ES2025, although its parser stops at the syntax of ES2020. */
 const lib = ['es2025', 'es2024', 'es2023', 'es2022', 'es2021', 'es2020'].map(name => `lib.${name}.d.ts`)
   .find(name => fs.existsSync(path.join(libFolder, name)))
@@ -513,7 +515,7 @@ const project = new Workspace()
 let projectEnums = new Map()
 
 function check(request) {
-  const typeFiles = readFiles(request.types, request.overlays)
+  const typeFiles = readFiles(request.types.filter(isKnownType), request.overlays)
   const libraries = request.libraries.map(it => declareLibrary(it.name, readFiles(it.files, request.overlays), typeFiles))
   const files = readFiles(request.project, request.overlays)
   const {parsed, texts, edits} = readSources(files, false)

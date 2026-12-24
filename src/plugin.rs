@@ -17,7 +17,7 @@ use crate::model::{Edit, File, Library, World};
 use crate::typecheck::{self, Checker, Mode};
 use crate::typings;
 use crate::versions::{self, Dependency, Problem};
-use crate::{checks, completion, hints, hover, imports, suppress};
+use crate::{checks, completion, hints, hover, imports, suppress, syntax};
 
 mod dialogs;
 
@@ -178,6 +178,12 @@ fn key_of(root: &str) -> String {
 impl State {
     fn world<'a>(&'a self, file: &'a File) -> World<'a> {
         World { file, project: &self.files, libraries: &self.libraries, types: &self.types }
+    }
+
+    /// Whether a file goes to Apps Script, rather than being one of the project's tools.
+    fn is_pushed(&self, path: &str) -> bool {
+        let is_script = path.ends_with(".js") || path.ends_with(".gs");
+        is_script && (self.scripts.is_empty() || self.scripts.iter().any(|folder| is_inside(path, folder)))
     }
 
     /// The folder whose files share their globals with a file: that of the manifest, or else the project's.
@@ -488,6 +494,9 @@ impl Main {
         let world = state.world(file);
         let mut found = imports::diagnostics(world);
         found.extend(checks::diagnostics(world));
+        if state.is_pushed(&file.path) {
+            found.extend(syntax::diagnostics(file));
+        }
         let suppressed = suppress::find(file);
         found.retain(|d| {
             let is_covered = |code| suppressed.iter().any(|s| s.covers(code, d.range.start));
@@ -501,7 +510,7 @@ impl Main {
                 // the compiler reports them too
                 found.retain(|d| !checks::is_type_mismatch(d));
             }
-            found.extend(checker.diagnostics(path, text));
+            found.extend(checker.diagnostics(path, text).into_iter().filter(|d| !syntax::is_repeated(d)));
             if checker.needs(path, text) || checker.is_waiting() {
                 let _ = host::schedule(TYPES, START_DELAY_MS);
             }
@@ -644,12 +653,12 @@ impl Main {
             files.push(if env::has_base_types(project) {
                 format!("{root}/{}", env::BASE_INDEX)
             } else {
-                env::write_bundled_types(&folder);
-                format!("{folder}/{}", typings::BUNDLED_NAME)
+                env::write_bundled(&folder, typings::BUNDLED_NAME, typings::BUNDLED)
             });
         }
+        files.push(env::write_bundled(&folder, typings::ES2025_NAME, typings::ES2025));
         env::write_changed(&config_base(root)?, &typings::base_config(&files));
-        project.set_script_libraries(&ScriptLibraries { files, lib: vec![typings::LIB.into()], shared_globals: true })
+        project.set_script_libraries(&ScriptLibraries { files, lib: typings::LIBS.map(String::from).into(), shared_globals: true })
     }
 
     /// Connects the project again, and says what is left to do. True if it said something.
@@ -1327,7 +1336,7 @@ fn type_request(
         id: 0,
         file: path.to_owned(),
         project: sources,
-        types: vec![types],
+        types: vec![types, format!("{folder}/{}", typings::ES2025_NAME)],
         libraries,
         services: versions::parse_services(&manifest),
         strict: typecheck::mode() == Mode::Strict,

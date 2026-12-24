@@ -46,6 +46,9 @@ shows the `extends` line that adds the types to it. Versions before 0.8.0 made a
 - Problems of files that aren't open too, except those of the TypeScript compiler.
 - `// noinspection AppsScriptMissingLibraryImport` (or `AppsScriptJSDocStringEnum`, `AppsScriptFlattenedRest`, `ALL`)
   hides the plugin's own problems in the statement below it, or in the whole file at its top, followed by an empty line.
+- JavaScript as Apps Script has it: functions up to ES2025, such as `toSorted`, `Object.groupBy` and `Set.union`, but syntax
+  only up to ES2020. Newer syntax (`??=`, class fields, `#private`, `1_000`) is an error in the files clasp pushes, except
+  modules, which a build tool turns into scripts. This has no setting of its own: it is on while the environment is.
 - Type checking with the TypeScript compiler: open `.js` and `.gs` files are checked against their JSDoc, Google's
   services, the libraries and the script's other files. Errors have TypeScript's codes, such as `TS2322`.
   An object of a class may be passed as a string: with a `toString()` of its own without a problem, else with a warning.
@@ -85,6 +88,7 @@ are in the plugin's own folder. An `extends` line points to that folder on this 
 cargo test
 node tests/checker.cjs [<typescript.js>]   # the type checker, in real Node.js; by default with OpenIDEA's TypeScript
 tests/typescript.sh <typescript package> [<@types/google-apps-script>]   # generated types, in real TypeScript
+python assets/bundle-es2025.py <typescript package, 6.0 or newer>   # update the types of ES2025
 python assets/bundle-types.py <@types/google-apps-script> [<version on JSR>]   # update the types; then change BUNDLED_NAME and BUNDLED_LABEL
 cargo test --release speed -- --ignored --nocapture
 openidea-plugin build && openidea-plugin pack

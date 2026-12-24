@@ -12,6 +12,7 @@ mod model;
 mod parse;
 mod plugin;
 mod suppress;
+mod syntax;
 mod typecheck;
 mod types;
 mod typings;

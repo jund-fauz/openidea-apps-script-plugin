@@ -20,8 +20,15 @@ pub const BUNDLED_NAME: &str = "google-apps-script.2.0.19-0.2.0.d.ts";
 pub const BUNDLED_LABEL: &str = "@types/google-apps-script 2.0.19 + @jund-fauz/google-apps-script-types 0.2.0";
 pub const BUNDLED: &str = include_str!("../assets/google-apps-script.d.ts");
 
-/// TypeScript's own libraries that Apps Script has: no DOM.
-pub const LIB: &str = "ES2020";
+/// The syntax Apps Script reads.
+const TARGET: &str = "ES2020";
+/// TypeScript's own libraries that Apps Script has: no DOM. Each has those before it, but an older
+/// TypeScript doesn't know the last ones.
+pub const LIBS: [&str; 5] = ["ES2020", "ES2021", "ES2022", "ES2023", "ES2024"];
+/// What ES2025 adds (`assets/bundle-es2025.py`): only TypeScript 6 has a library for it, and the
+/// language server comes with an older one.
+pub const ES2025_NAME: &str = "es2025.d.ts";
+pub const ES2025: &str = include_str!("../assets/es2025.d.ts");
 
 pub fn base_name(key: &str) -> String {
     format!("{key}.base.json")
@@ -74,8 +81,8 @@ pub fn base_config(files: &[String]) -> String {
                 "allowJs": true,
                 "checkJs": false,
                 "noEmit": true,
-                "target": LIB,
-                "lib": [LIB],
+                "target": TARGET,
+                "lib": LIBS,
                 "types": [],
                 // files without `import` or `export` are scripts that share one global scope
                 "moduleDetection": "legacy",
@@ -526,8 +533,9 @@ fn prototypes(world: World<'_>) -> String {
     ];
     let files = || world.project.values().chain(world.libraries.iter().flat_map(|l| &l.files)).map(|f| &**f);
     let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
-    let is_declared = |name: &str| {
+    let is_declared = |owner: &str, name: &str| {
         BUILT_IN_MEMBERS.split_whitespace().any(|n| n == name)
+            || owner == "Set" && SET_MEMBERS.split_whitespace().any(|n| n == name)
             || files()
                 .filter(|f| f.path.ends_with(".d.ts"))
                 .any(|f| f.tree.text.split(|c| !is_word(c)).any(|word| word == name))
@@ -543,7 +551,7 @@ fn prototypes(world: World<'_>) -> String {
                 continue;
             };
             if let Some((_, ty)) = OWNERS.iter().find(|(o, _)| *o == owner)
-                && !is_declared(name)
+                && !is_declared(owner, name)
             {
                 out.insert(format!("interface {ty} {{ {name}(...args: any[]): any }}\n"));
             }
@@ -552,14 +560,17 @@ fn prototypes(world: World<'_>) -> String {
     out.into_iter().collect()
 }
 
-/// Members TypeScript's ES2020 library declares, so that a polyfill doesn't make them `any`.
+/// Members TypeScript's libraries declare up to ES2025, so that a polyfill doesn't make them `any`.
 const BUILT_IN_MEMBERS: &str = "constructor toString toLocaleString valueOf hasOwnProperty isPrototypeOf \
     propertyIsEnumerable length pop push concat join reverse shift slice sort splice unshift indexOf lastIndexOf every some \
     forEach map filter reduce reduceRight find findIndex fill copyWithin entries keys values includes flat flatMap charAt \
     charCodeAt localeCompare match replace search split substring toLowerCase toLocaleLowerCase toUpperCase \
     toLocaleUpperCase trim substr codePointAt endsWith normalize repeat startsWith padStart padEnd trimEnd trimStart \
     trimLeft trimRight matchAll toFixed toExponential toPrecision apply call bind exec test compile clear delete get has set \
-    add size getTime getFullYear getMonth getDate getDay getHours getMinutes getSeconds getMilliseconds toISOString toJSON";
+    add size getTime getFullYear getMonth getDate getDay getHours getMinutes getSeconds getMilliseconds toISOString toJSON \
+    replaceAll at findLast findLastIndex toReversed toSorted toSpliced with isWellFormed toWellFormed";
+/// Those only sets have, while code may add them to arrays.
+const SET_MEMBERS: &str = "union intersection difference symmetricDifference isSubsetOf isSupersetOf isDisjointFrom";
 
 /// Lists the project declares itself. Its files can't be changed, but an interface adds to a global class.
 fn array_classes(world: World<'_>) -> String {

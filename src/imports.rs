@@ -20,16 +20,17 @@ pub struct Missing {
     pub libraries: Vec<String>,
 }
 
-/// Values of ECMAScript 2020. A library may have a name of its own for one of them, but without an
+/// Values of ECMAScript 2025. A library may have a name of its own for one of them, but without an
 /// import the name still works.
-const BUILT_IN: [&str; 57] = [
+const BUILT_IN: [&str; 62] = [
     "Array", "ArrayBuffer", "Atomics", "BigInt", "BigInt64Array", "BigUint64Array", "Boolean", "DataView", "Date",
     "Error", "EvalError", "Float32Array", "Float64Array", "Function", "Infinity", "Int16Array", "Int32Array",
     "Int8Array", "Intl", "JSON", "Map", "Math", "NaN", "Number", "Object", "Promise", "Proxy", "RangeError",
     "ReferenceError", "Reflect", "RegExp", "Set", "SharedArrayBuffer", "String", "Symbol", "SyntaxError",
     "TypeError", "URIError", "Uint16Array", "Uint32Array", "Uint8Array", "Uint8ClampedArray", "WeakMap", "WeakSet",
     "arguments", "decodeURI", "decodeURIComponent", "encodeURI", "encodeURIComponent", "escape", "eval",
-    "globalThis", "isFinite", "isNaN", "parseFloat", "parseInt", "undefined",
+    "globalThis", "isFinite", "isNaN", "parseFloat", "parseInt", "undefined", "AggregateError", "FinalizationRegistry",
+    "Float16Array", "Iterator", "WeakRef",
 ];
 
 /// True for the name a `=` or a `for (name in …)` assigns, which declares it.
