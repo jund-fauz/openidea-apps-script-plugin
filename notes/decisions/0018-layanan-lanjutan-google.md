@@ -1,7 +1,7 @@
 # 0018: Layanan lanjutan Google dipilih di dialog
 
 - **Tanggal:** 2026-12-24
-- **Status:** Diterima
+- **Status:** Sebagian digantikan oleh [0019](0019-default-layanan-ikut-editor.md) (sumber daftar dan default, tipe Drive v2)
 
 ## Konteks
 

@@ -14,6 +14,7 @@ use openidea_plugin::{
 
 use crate::environment::{self as env, Download, LibraryConfig, ProjectConfig, is_inside, slashes};
 use crate::model::{Edit, File, Library, World};
+use crate::services::Service;
 use crate::typecheck::{self, Checker, Mode};
 use crate::typings;
 use crate::versions::{self, Dependency, Problem};
@@ -66,6 +67,8 @@ struct State {
     declarations: Vec<String>,
     /// The folders with an `appsscript.json`: each is a script with globals of its own.
     scripts: Vec<String>,
+    /// The advanced services each of those manifests turns on.
+    services: BTreeMap<String, Vec<Service>>,
     /// The language server has the plugin's types, as no configuration of the project is in the way.
     typed: bool,
 }
@@ -322,7 +325,20 @@ impl Main {
         let types = if config.has_base() { env::read_base_types(project) } else { Vec::new() };
         let is_old = std::mem::take(&mut config.typed);
         let scripts = script_folders(project, &root);
-        let mut state = State { config, files, broken, libraries, types, declarations, scripts, typed: false };
+        // like above, one that isn't JSON now keeps what it said
+        let before = self.projects.get(&root).map(|s| &s.services);
+        let enabled = |folder: &String| {
+            let text = project.read_file(&format!("{folder}/{}", versions::MANIFEST)).ok()?;
+            let services = if versions::is_valid(&text) {
+                versions::parse_services(&text)
+            } else {
+                before?.get(folder)?.clone()
+            };
+            Some((folder.clone(), services))
+        };
+        let services = scripts.iter().filter_map(enabled).collect();
+        let mut state =
+            State { config, files, broken, libraries, types, declarations, scripts, services, typed: false };
         match self.connect(project, &root, &state) {
             Ok(()) => state.typed = gets_types(project, &root),
             Err(e) => host::log(openidea_plugin::LogLevel::Warn, &format!("types of {root}: {e}")),
@@ -497,6 +513,13 @@ impl Main {
         if state.is_pushed(&file.path) {
             found.extend(syntax::diagnostics(file));
         }
+        // without a manifest it isn't known what is on
+        let missing = match state.services.get(state.script_of(root, &file.path)) {
+            Some(enabled) if state.is_pushed(&file.path) => services::diagnostics(world, enabled),
+            _ => Vec::new(),
+        };
+        let without: Vec<_> = missing.iter().map(|d| d.range).collect();
+        found.extend(missing);
         let suppressed = suppress::find(file);
         found.retain(|d| {
             let is_covered = |code| suppressed.iter().any(|s| s.covers(code, d.range.start));
@@ -510,7 +533,10 @@ impl Main {
                 // the compiler reports them too
                 found.retain(|d| !checks::is_type_mismatch(d));
             }
-            found.extend(checker.diagnostics(path, text).into_iter().filter(|d| !syntax::is_repeated(d)));
+            found.extend(checker.diagnostics(path, text).into_iter().filter(|d| {
+                // the compiler calls a service that isn't on unknown or possibly undefined
+                !syntax::is_repeated(d) && !without.contains(&d.range)
+            }));
             if checker.needs(path, text) || checker.is_waiting() {
                 let _ = host::schedule(TYPES, START_DELAY_MS);
             }
@@ -1347,6 +1373,7 @@ fn type_request(
         project: sources,
         types: vec![types, format!("{folder}/{}", typings::ES2025_NAME), declared],
         libraries,
+        retyped: services::retyped(&services, &state.types),
         services: services.into_iter().map(|s| s.symbol).collect(),
         strict: typecheck::mode() == Mode::Strict,
         overlays,
@@ -1720,6 +1747,7 @@ impl Providers for Main {
                 out.push(action(title, "quickfix", vec![imports::add(&file, library, &missing.name)]));
             }
         }
+        out.extend(self.service_actions(&file, state, touches));
         let (all, count) = imports::add_all(world);
         if !all.is_empty() {
             const TITLE: &str = "Add all missing imports";
@@ -1739,6 +1767,30 @@ impl Providers for Main {
             out.push(action("Optimize Apps Script imports".into(), "source.organizeImports", optimized.edits));
         }
         out
+    }
+}
+
+impl Main {
+    /// Quick fixes that turn on the services used where the caret is.
+    fn service_actions(&self, file: &File, state: &State, touches: impl Fn(Range) -> bool) -> Vec<CodeAction> {
+        let Some((root, _)) = self.state_of(&file.path) else { return Vec::new() };
+        let script = state.script_of(root, &file.path);
+        let Some(enabled) = state.services.get(script).filter(|_| state.is_pushed(&file.path)) else { return Vec::new() };
+        let mut missing = services::missing(state.world(file), enabled);
+        missing.retain(|m| touches(file.node_range(m.node)));
+        missing.dedup_by(|a, b| a.service == b.service);
+        let path = format!("{script}/{}", versions::MANIFEST);
+        let Some(text) = missing.first().and_then(|_| host::project_of(&file.path)?.read_file(&path).ok()) else {
+            return Vec::new();
+        };
+        let fix = |m: services::Missing| {
+            let title = services::api_of(&m.service)?.title;
+            let title = format!("Enable {title} {} in appsscript.json", m.service.version);
+            let changed = versions::with_services(&text, &[(None, Some(m.service))])?;
+            let edits = vec![(path.clone(), vec![versions::difference(&text, &changed)])];
+            Some(CodeAction { title, kind: Some("quickfix".into()), preferred: true, edits, data: None })
+        };
+        missing.into_iter().filter_map(fix).collect()
     }
 }
 

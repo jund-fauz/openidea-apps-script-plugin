@@ -23,7 +23,9 @@ library off leaves `appsscript.json` as it is. Libraries set to **Don't Enable A
 
 **Advanced Google Services...** turns on services such as the Drive or Sheets API, like **Services** in the Apps Script
 editor: tick one, and choose its version and identifier. Unticking removes it. OK writes them to `appsscript.json`. A
-script with a Google Cloud project of its own also needs the API enabled in that project.
+script with a Google Cloud project of its own also needs the API enabled in that project. A service that is used, such as
+`Drive.Files`, without being in `appsscript.json` is an error, with a quick fix that adds it
+(`// noinspection AppsScriptMissingAdvancedService` hides it).
 
 **Configure Apps Script Environment...** (also a button in Settings > Plugins > Apps Script Environment) shows the
 project's status and a table of the libraries. Tick **Active in Project** to use a library, and choose its version with

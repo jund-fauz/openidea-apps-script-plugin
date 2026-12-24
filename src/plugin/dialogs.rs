@@ -110,28 +110,35 @@ struct ServiceRow {
     versions: Vec<String>,
 }
 
-/// All services that can be chosen, with those of a manifest switched on.
+/// All services that can be chosen, with those of a manifest switched on. Like in the Apps Script
+/// editor, one that is on can be added again in its other versions.
 fn service_rows(manifest: &str) -> Vec<ServiceRow> {
     let mut enabled = versions::parse_services(manifest);
-    let row = |api: &services::Api, service: Service, from: Option<String>| {
-        let mut versions: Vec<_> = api.versions.iter().map(|v| (*v).to_owned()).collect();
-        if !versions.contains(&service.version) {
-            versions.push(service.version.clone());
-        }
-        ServiceRow { on: from.is_some(), from, title: api.title.to_owned(), service, versions }
-    };
     let mut rows = Vec::new();
     for api in &APIS {
-        let is_this = |s: &Service| services::api_of(s).is_some_and(|a| std::ptr::eq(a, api));
-        let before = rows.len();
-        // the same one may be there twice, with different versions
-        for service in enabled.extract_if(.., |s| is_this(s)) {
-            let from = Some(service.symbol.clone());
-            rows.push(row(api, service, from));
+        let on: Vec<_> = enabled.extract_if(.., |s| s.id == api.id).collect();
+        let is_free = |v: &&str| on.iter().all(|s| s.version != *v);
+        let free: Vec<_> = api.versions.iter().copied().filter(is_free).collect();
+        for service in &on {
+            // one that isn't offered any more can stay
+            let is_own = api.versions.contains(&&*service.version);
+            let own = (!is_own).then_some(&*service.version);
+            let choices = api.versions.iter().copied().filter(|v| *v == service.version || free.contains(v));
+            rows.push(ServiceRow {
+                from: Some(service.symbol.clone()),
+                title: api.title.to_owned(),
+                on: true,
+                versions: choices.chain(own).map(str::to_owned).collect(),
+                service: service.clone(),
+            });
         }
-        if rows.len() == before {
-            let new = Service { symbol: api.symbol.into(), id: api.id.into(), version: api.versions[0].into() };
-            rows.push(row(api, new, None));
+        if let Some(version) = free.iter().find(|v| **v == api.default).or(free.last()) {
+            rows.push(ServiceRow {
+                title: api.title.to_owned(),
+                service: Service { symbol: api.symbol.into(), id: api.id.into(), version: (*version).into() },
+                versions: free.iter().map(|v| (*v).to_owned()).collect(),
+                ..ServiceRow::default()
+            });
         }
     }
     rows.extend(enabled.into_iter().map(|service| ServiceRow {

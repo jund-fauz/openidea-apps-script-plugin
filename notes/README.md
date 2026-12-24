@@ -27,7 +27,9 @@
 | [0015](decisions/0015-centang-menambah-ke-appsscript-json.md) | Mencentang library menambahkannya ke `appsscript.json` | Berlaku |
 | [0016](decisions/0016-nomor-build-yang-belum-dirilis.md) | Build yang belum dirilis bernomor `-dev.N` | Berlaku |
 | [0017](decisions/0017-fungsi-es2025-sintaks-es2020.md) | Fungsi sampai ES2025, sintaks sampai ES2020 | Berlaku |
-| [0018](decisions/0018-layanan-lanjutan-google.md) | Layanan lanjutan Google dipilih di dialog | Berlaku |
+| [0018](decisions/0018-layanan-lanjutan-google.md) | Layanan lanjutan Google dipilih di dialog | Sebagian digantikan 0019 |
+| [0019](decisions/0019-default-layanan-ikut-editor.md) | Default layanan lanjutan ikut editor Apps Script | Berlaku |
+| [0020](decisions/0020-layanan-belum-aktif-error.md) | Layanan yang dipakai tetapi belum aktif adalah error | Berlaku |
 
 ## Jurnal
 

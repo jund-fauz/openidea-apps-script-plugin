@@ -1,16 +1,19 @@
-"""Joins @types/google-apps-script into the one file the plugin carries, and adds the schemas and
-fields that only https://jsr.io/@jund-fauz/google-apps-script-types has.
+"""Joins @types/google-apps-script into the one file the plugin carries. The schemas of
+https://jsr.io/@jund-fauz/google-apps-script-types come first: they replace its older ones, and add
+what it lacks. Optional parameters of advanced services are from Google (advanced-options.py).
 
-Usage: python assets/bundle-types.py <folder of @types/google-apps-script> [<version on JSR>]
+Usage: python assets/bundle-types.py [<folder of @types/google-apps-script> [<version on JSR>]]
+Without a folder, the file as it is gets the latest schemas, and the optional parameters it lacks.
 """
+import importlib
 import json
 import pathlib
 import re
 import sys
 import urllib.request
 
-source = pathlib.Path(sys.argv[1])
-target = pathlib.Path(__file__).parent
+source = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else None
+target = pathlib.Path(__file__).parent / "google-apps-script.d.ts"
 REFERENCE = re.compile(r'^\s*/// <reference path="([^"]+)"\s*/>\s*$')
 seen, out = set(), []
 
@@ -35,6 +38,8 @@ PACKAGE = "https://jsr.io/@jund-fauz/google-apps-script-types"
 # entrypoint of the package, and the namespace its schemas are in
 SCHEMAS = {"sheets_v4": ["GoogleAppsScript", "Sheets", "Schema"], "drive_v3": ["GoogleAppsScript", "Drive_v3", "Drive", "V3", "Schema"]}
 STEP = 4
+# Apps Script gives bytes where the REST API, which the package describes, has a base64 string
+KEPT = {("FileContentHintsThumbnail", "image")}
 
 
 def fetch(path):
@@ -73,8 +78,24 @@ def indented(text, depth):
     return "".join(f"{' ' * depth}{line}\n" for line in lines)
 
 
+def members(text, start, end, depth):
+    """The properties in this part of the text: each name, and where it is, with its comment."""
+    head = re.compile(rf"^ {{{depth}}}['\"]?([\w$.-]+)['\"]?\??:", re.M)
+    out = {}
+    while found := head.search(text, start, end):
+        # up to the `;` that isn't inside of an object type
+        stop = found.end()
+        while True:
+            stop = text.index(";\n", stop) + 2
+            if text.count("{", found.end(), stop) == text.count("}", found.end(), stop):
+                break
+        out[found[1]] = (start, stop)
+        start = stop
+    return out
+
+
 def with_schemas(text, entrypoint, namespaces):
-    """The types with what the entrypoint has more. Other declarations stay as they are."""
+    """The types with the schemas of the entrypoint. What only the types have stays as it is."""
     # each namespace may be declared more than once: find the ones that nest
     ranges = [(0, len(text))]
     for level, name in enumerate(namespaces):
@@ -87,36 +108,46 @@ def with_schemas(text, entrypoint, namespaces):
         ranges = found
     ((start, end),) = ranges
     depth = len(namespaces) * STEP
-    edits, fields, added = [], 0, 0
+    edits, fields, replaced, added = [], 0, 0, 0
     for name, (comment, properties) in schemas(fetch(f"{version_on_jsr}/src/{entrypoint}.ts")).items():
         inside = block(text, start, end, f"interface {name}", depth)
         if not inside:
             body = "".join(p for _, p in properties)
-            edits.append((end, indented(f"{comment}interface {name} {{\n{body}}}\n", depth)))
+            edits.append((end, end, indented(f"{comment}interface {name} {{\n{body}}}\n", depth)))
             added += 1
             continue
-        known = re.compile(rf"^ {{{depth + STEP}}}['\"]?([\w$.-]+)['\"]?\??:", re.M).findall(text, *inside)
-        missing = [p for key, p in properties if key not in known]
-        if missing:
-            edits.append((inside[1], indented("".join(re.sub("^  ", "", p, flags=re.M) for p in missing), depth + STEP)))
-            fields += len(missing)
-    for at, more in sorted(edits, key=lambda e: e[0], reverse=True):
-        text = text[:at] + more + text[at:]
-    print(entrypoint, added, "schemas and", fields, "fields added")
+        known = members(text, *inside, depth + STEP)
+        for key, property in properties:
+            if (name, key) in KEPT and key in known:
+                continue
+            new = indented(re.sub("^  ", "", property, flags=re.M), depth + STEP)
+            at = known.get(key, (inside[1], inside[1]))
+            if text[slice(*at)] != new:
+                edits.append((*at, new))
+                replaced += key in known
+                fields += key not in known
+    # from the end, so that the positions hold; those at the same place in their order
+    for at, to, new in reversed(sorted(edits, key=lambda e: e[:2])):
+        text = text[:at] + new + text[to:]
+    print(entrypoint, added, "schemas and", fields, "fields added,", replaced, "replaced")
     return text
 
 
-add(source / "index.d.ts")
 version_on_jsr = sys.argv[2] if len(sys.argv) > 2 else json.loads(fetch("meta.json"))["latest"]
-types = "\n".join(filter(None, out)) + "\n"
+if source:
+    add(source / "index.d.ts")
+    types = "\n".join(filter(None, out)) + "\n"
+    version = json.loads((source / "package.json").read_text(encoding="utf-8"))["version"]
+    notice = (source / "LICENSE").read_text(encoding="utf-8").strip().replace("*/", "")
+else:
+    header, types = target.read_text(encoding="utf-8").split("\n*/\n", 1)
+    version, notice = re.match(r"/\*\n\S+ (\S+), joined into one file\.\n\n(.*)\n\n[^\n]*@jund-fauz/", header, re.S).groups()
 for entrypoint, namespaces in SCHEMAS.items():
     types = with_schemas(types, entrypoint, namespaces)
-version = json.loads((source / "package.json").read_text(encoding="utf-8"))["version"]
-notice = (source / "LICENSE").read_text(encoding="utf-8").strip().replace("*/", "")
-more = f"""Schemas and fields it lacks are from @jund-fauz/google-apps-script-types {version_on_jsr}
+types = importlib.import_module("advanced-options").with_options(types)
+more = f"""The schemas of Sheets and Drive are from @jund-fauz/google-apps-script-types {version_on_jsr}
 ({PACKAGE}), under the Mozilla Public License 2.0:
 https://mozilla.org/MPL/2.0/"""
 text = f"/*\n@types/google-apps-script {version}, joined into one file.\n\n{notice}\n\n{more}\n*/\n{types}"
-with open(target / "google-apps-script.d.ts", "w", encoding="utf-8", newline="\n") as f:
-    f.write(text)
-print(version, version_on_jsr, len(seen), "files", len(text.encode()), "bytes")
+target.write_text(text, encoding="utf-8", newline="\n")
+print(version, version_on_jsr, len(text.encode()), "bytes")

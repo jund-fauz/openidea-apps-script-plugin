@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
-use super::file;
-use crate::services::{APIS, Service, api_of, declarations, problem};
+use super::{Fixture, file};
+use crate::services::{APIS, Service, api_of, declarations, diagnostics, problem, retyped};
 use crate::typings::BUNDLED;
 use crate::versions::{ServiceChange, parse_services, with_services};
 
@@ -76,13 +76,9 @@ fn the_list_of_apis_is_consistent() {
     assert_eq!(symbols.len(), APIS.len());
     for api in &APIS {
         assert!(crate::environment::is_identifier(api.symbol), "{}", api.symbol);
-        for version in api.versions {
-            assert!(std::ptr::eq(api_of(&service("X", api.id, version)).unwrap(), api), "{} {version}", api.symbol);
-        }
+        assert!(api.versions.contains(&api.default), "{}", api.symbol);
+        assert!(std::ptr::eq(api_of(&service("X", api.id, "")).unwrap(), api), "{}", api.symbol);
     }
-    // a version that isn't offered any more, and one that could be of several
-    assert_eq!(api_of(&service("Drive", "drive", "v1")).unwrap().symbol, "Drive");
-    assert!(api_of(&service("Admin", "admin", "v9")).is_none());
 }
 
 #[test]
@@ -106,15 +102,43 @@ fn services_without_types_are_declared() {
         declared(&[
             service("Chat", "chat", "v1"),
             service("MyDrive", "drive", "v3"),
-            service("OldDrive", "drive", "v2"),
+            service("OldLabels", "drivelabels", "v2"),
             service("YouTubeContentId", "youtubePartner", "v1"),
             service("not a name", "drive", "v3"),
         ]),
         [
-            "declare var Chat: any",
-            "declare var MyDrive: NonNullable<typeof Drive>",
-            "declare var OldDrive: any",
-            "declare var YouTubeContentId: NonNullable<typeof YoutubePartner>",
+            "declare var Chat: any;",
+            "declare var MyDrive: GoogleAppsScript.Drive;",
+            "declare var OldLabels: any;",
+            "declare var YouTubeContentId: GoogleAppsScript.YoutubePartner;",
         ]
     );
+}
+
+#[test]
+fn services_have_the_types_of_their_version() {
+    let types = [file("/types.d.ts", BUNDLED)];
+    let of = |symbol: &str, id: &str, version: &str| retyped(&[service(symbol, id, version)], &types).remove(symbol);
+    for api in &APIS {
+        assert_eq!(of(api.symbol, api.id, api.default), None, "{}", api.symbol);
+    }
+    assert_eq!(of("AdminReports", "admin", "reports_v1"), None);
+    assert_eq!(of("AdminDirectory", "admin", "reports_v1").as_deref(), Some("GoogleAppsScript.AdminReports"));
+    assert_eq!(of("Drive", "drive", "v2").as_deref(), Some("GoogleAppsScript.Drive_v2"));
+    assert_eq!(of("Drive", "drivelabels", "v2").as_deref(), Some("any"));
+    assert_eq!(of("Sheets", "sheets", ""), None);
+}
+
+#[test]
+fn services_that_are_not_enabled_are_reported() {
+    let lines = |fixture: &Fixture, text: &str, enabled: &[Service]| {
+        fixture.check(text, |w| diagnostics(w, enabled).iter().map(|d| d.range.start.line).collect::<Vec<_>>())
+    };
+    let fixture = Fixture::master("class Tasks {}\nvar other = 1").with("Other.js", "const Docs = { a: 1 }");
+    let text = "Drive.Files.list()\nfunction f() { return Chat?.Spaces }\nAdminReports.Activities.list()\nDriveApp.getFiles()";
+    assert_eq!(lines(&fixture, text, &[]), [0, 1, 2]);
+    assert_eq!(lines(&fixture, text, &[service("Drive", "drive", "v3"), service("Chat", "chat", "v1")]), [2]);
+    // the names of the project and its libraries, and what only mentions one
+    let own = "Docs.a\nTasks.b\nfunction f(Sheets) { Sheets.c }\nPeople = {}\nPeople.d\ntypeof Gmail\nfoo.Calendar.e\nx[Slides]";
+    assert_eq!(lines(&fixture, own, &[]), [0_u32; 0]);
 }

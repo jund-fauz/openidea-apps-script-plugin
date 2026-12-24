@@ -5,7 +5,16 @@ const {spawn} = require('child_process')
 const assets = path.join(__dirname, '..', 'assets')
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'checker-')).replace(/\\/g, '/')
 const put = (name, text) => { fs.writeFileSync(`${dir}/${name}`, text); return `${dir}/${name}` }
-const types = put('types.d.ts', `declare namespace GoogleAppsScript { interface Sheet { getName(): string } }
+const types = put('types.d.ts', `declare namespace GoogleAppsScript {
+  interface Sheet { getName(): string }
+  interface Move { dimension?: "ROWS" | "COLUMNS"; count?: number }
+  interface AdminDirectory { Users: { list(): string } }
+  interface AdminReports { Activities: { list(user: string, application: string): string } }
+  interface Drive { Files: { create(file: object): string } }
+}
+declare var AdminDirectory: GoogleAppsScript.AdminDirectory | undefined;
+declare var Drive: GoogleAppsScript.Drive | undefined;
+declare const Mover: { move(request: { move: GoogleAppsScript.Move }): void }
 declare const SpreadsheetApp: { getActiveSheet(): GoogleAppsScript.Sheet }
 declare const Sheets: { read(): string } | undefined
 declare const Over: { open(name: string): void; open(name: string, at: number): void; open(at: number, name: string): void }`)
@@ -52,10 +61,10 @@ require('readline').createInterface({input: child.stdout}).on('line', line => {
   waiting.get(answer.id)(answer)
 })
 let id = 0, failed = 0
-async function check(name, code, wanted, {strict = false, other} = {}) {
+async function check(name, code, wanted, {strict = false, other, services = [], retyped = {}} = {}) {
   const file = `${dir}/Code${++id}.js`, overlays = {[file]: code}
   if (other) overlays[`${dir}/Other.js`] = other
-  const request = {id, file, project: Object.keys(overlays), types: [types, `${assets}/es2025.d.ts`], libraries: [{name: 'MASTER', files: [master]}], services: [], strict, overlays}
+  const request = {id, file, project: Object.keys(overlays), types: [types, `${assets}/es2025.d.ts`], libraries: [{name: 'MASTER', files: [master]}], services, retyped, strict, overlays}
   const answer = await new Promise(done => { waiting.set(id, done); child.stdin.write(JSON.stringify(request) + '\n') })
   const found = answer.error ?? answer.diagnostics.map(d => `${d.warning ? 'warning ' : ''}TS${d.code}:${code.slice(d.start, d.end)}`)
   const ok = JSON.stringify(found) === JSON.stringify(wanted)
@@ -65,6 +74,14 @@ async function check(name, code, wanted, {strict = false, other} = {}) {
 (async () => {
   await check('type errors', "/** @type {number} */\nlet count = 1\ncount = 'one'\nSpreadsheetApp.getActiveSheet().getNam()\nmissing()",
     ['TS2322:count', 'TS2551:getNam', 'TS2304:missing'])
+  const reports = "AdminDirectory.Activities.list('all', 'drive')\nAdminDirectory.Nope"
+  await check('a service has the types of its version', reports, ['TS2339:Nope'],
+    {services: ['AdminDirectory'], retyped: {AdminDirectory: 'GoogleAppsScript.AdminReports'}})
+  await check('a version without types is not checked', "Drive.Files.insert({ title: 'a' })", [], {services: ['Drive'], retyped: {Drive: 'any'}})
+  await check('the default version is back', "Drive.Files.insert({ title: 'a' })", ['TS2339:insert'], {services: ['Drive']})
+  await check('a value of Google in a variable', "const move = { dimension: 'ROWS' }\nMover.move({ move })\nlet dimension = 'ROWS'\nMover.move({ move: { dimension } })", [])
+  await check('a wrong value of Google', "Mover.move({ move: { dimension: 'ROWZ' } })\nconst move = { dimension: 'ROWS', count: 'a' }\nMover.move({ move: { count: 'a' } })", ['TS2322:dimension', 'TS2322:count'])
+  await check('a string for an enum of the project', "/** @param {'A'|'B'} name */\nfunction own(name) {}\nlet name = 'A'.trim()\nown(name)", ['TS2345:name'])
   await check('library types', "/** @type {MText} */\nconst text = MASTER.initText()\ntext.upper()\ntext.lower()\nMASTER.hidden\nMASTER.join(1, 'a')\n/** @type {MList<string>} */\nlet list\n[1].last()\nMASTER.loose()\nMASTER.detail({}).range",
     ['TS2339:lower', 'TS2339:hidden', 'TS2345:1'])
   await check('members only known at run time', "const Keys = MASTER.initObject({ A: 'a', B: 'b' }), { A, B } = Keys\nKeys.A.length\nKeys.keys().nope\nclass Own { fill(key) { this[key] = 1 } }\nnew Own().any\nmissing()",

@@ -3,7 +3,7 @@
  * Checks Apps Script files with the TypeScript compiler. Started by AppsScriptTypeCheckService as
  *   node checker.cjs <path of typescript.js>
  * It reads one JSON request per line from stdin and answers each with one JSON line on stdout:
- *   {id, file, project: [path], overlays: {path: text}, types: [path], libraries: [{name, files: [path]}], services, strict}
+ *   {id, file, project: [path], overlays: {path: text}, types: [path], libraries: [{name, files: [path]}], services, retyped: {name: type}, strict}
  *   {id, diagnostics: [{start, end, code, message, warning?: true}]} or {id, error}
  */
 const fs = require('fs')
@@ -21,6 +21,7 @@ const ANY = '/** @type {any} */ (undefined)'
 const VALUE_USED_AS_TYPE = 2749
 const POSSIBLY_UNDEFINED = 18048
 const WRONG_ARGUMENT = 2345
+const NOT_ASSIGNABLE = 2322
 const NO_OVERLOAD = 2769
 
 const isJs = file => !/\.d\.ts$/.test(file)
@@ -514,8 +515,39 @@ const project = new Workspace()
 /** String enums of the project found by earlier checks, by name. */
 let projectEnums = new Map()
 
+/**
+ * Whether the only complaint is that a string may not be one of the values Google's types list, such as 'ROWS'. JavaScript
+ * has no way to say that `{dimension: 'ROWS'}` in a variable keeps its value, so that isn't an error. A wrong value is one.
+ */
+function isWidenedValue(diagnostic, isGoogles) {
+  let last = diagnostic.messageText, depth = 0
+  while (typeof last !== 'string' && last.next?.length) {
+    // several reasons: one of them may be another problem
+    if (last.next.length > 1) return false
+    last = last.next[0]
+    depth++
+  }
+  const text = typeof last === 'string' ? last : last.messageText
+  const values = /^Type 'string' is not assignable to type '((?:"[^"]*"|undefined|\.\.\. \d+ more \.\.\.)(?: \| (?:"[^"]*"|undefined|\.\.\. \d+ more \.\.\.))*)'\.$/.exec(text)
+  if (!values) return false
+  // directly on a property, TypeScript says where that is declared
+  if (!depth) return (diagnostic.relatedInformation || []).some(it => it.file && isGoogles(it.file.fileName))
+  return (values[1].match(/"[^"]*"/g) || []).every(it => isGoogles(undefined, it))
+}
+
+/** Gives global variables of a declaration file other types. */
+function retype(text, types) {
+  for (const [name, type] of Object.entries(types || {})) {
+    const declaration = `declare var ${name}:`, start = text.indexOf(declaration)
+    if (start < 0) continue
+    const end = text.indexOf(';', start)
+    text = text.slice(0, start + declaration.length) + ' ' + type + text.slice(end)
+  }
+  return text
+}
+
 function check(request) {
-  const typeFiles = readFiles(request.types.filter(isKnownType), request.overlays)
+  const typeFiles = readFiles(request.types.filter(isKnownType), request.overlays).map(it => ({...it, text: retype(it.text, request.retyped)}))
   const libraries = request.libraries.map(it => declareLibrary(it.name, readFiles(it.files, request.overlays), typeFiles))
   const files = readFiles(request.project, request.overlays)
   const {parsed, texts, edits} = readSources(files, false)
@@ -574,8 +606,11 @@ function check(request) {
   const fileEdits = accepted.edits
   const source = project.service.getProgram().getSourceFile(target.name)
   const services = new Set(request.services || [])
+  const typeNames = new Set(typeFiles.map(it => it.name))
+  const isGoogles = (name, value) => name ? typeNames.has(name) : typeFiles.some(it => it.text.includes(value) || it.text.includes(value.replace(/"/g, "'")))
   return diagnostics.filter(it => it.category === ts.DiagnosticCategory.Error && it.start !== undefined).filter(it => {
     const text = source.text.slice(it.start, it.start + it.length)
+    if ((it.code === WRONG_ARGUMENT || it.code === NOT_ASSIGNABLE) && isWidenedValue(it, isGoogles)) return false
     // reported by the plugin's own inspection, which can add the import
     if (CANNOT_FIND_NAME.has(it.code) && libraries.some(library => library.members.has(text))) return false
     // @types/google-apps-script declares each advanced service as possibly missing; the manifest turns this one on

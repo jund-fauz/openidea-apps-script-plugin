@@ -1804,7 +1804,7 @@ fn advanced_services_are_chosen_in_a_dialog() {
     let mut rows = services(&mut main, &host);
     assert!(rows.iter().all(|r| r["on"] == false));
     let drive = row_of(&mut rows, "Drive");
-    assert_eq!((&drive["version"], &drive["versions"]), (&json!("v3"), &json!(["v3", "v2"])));
+    assert_eq!((&drive["version"], &drive["versions"]), (&json!("v3"), &json!(["v2", "v3"])));
     drive["on"] = json!(true);
     let chat = row_of(&mut rows, "Chat");
     chat["on"] = json!(true);
@@ -1818,13 +1818,16 @@ fn advanced_services_are_chosen_in_a_dialog() {
         let found = crate::versions::parse_services(&read(host, "appsscript.json").unwrap());
         found.into_iter().map(|s| format!("{} {} {}", s.symbol, s.id, s.version)).collect()
     };
-    assert_eq!(found(&host), ["Talk chat v1", "Drive drive v3"]);
+    assert_eq!(found(&host), ["Drive drive v3", "Talk chat v1"]);
     // the editor knows the name at once
     assert!(library(&host, ".services.d.ts").unwrap().contains("declare var Talk: any"));
 
     // the same dialog changes and removes them
     let mut rows = services(&mut main, &host);
     assert_eq!(rows.iter().filter(|r| r["on"] == true).count(), 2);
+    // the other version can be added too
+    let others: Vec<_> = rows.iter().filter(|r| r["id"] == "drive" && r["on"] == false).collect();
+    assert_eq!((others.len(), &others[0]["versions"]), (1, &json!(["v2"])));
     row_of(&mut rows, "Talk")["on"] = json!(false);
     row_of(&mut rows, "Drive")["version"] = json!("v2");
     assert_eq!(sent(&mut main, &host, "services", "save-services", json!({ "services": rows }))["op"], "close");
@@ -1860,4 +1863,29 @@ fn advanced_services_need_a_manifest_that_may_be_written() {
     row_of(&mut rows, "Docs")["on"] = json!(true);
     let answer = sent(&mut main, &host, "services", "save-services", json!({ "services": rows }));
     assert!(answer["text"].as_str().unwrap().starts_with("Allow the plugin to write project files"));
+}
+
+#[test]
+fn a_service_that_is_not_enabled_has_a_fix() {
+    let host = host();
+    let mut main = unlisted(&host);
+    let text = "Drive.Files.list()\n// noinspection AppsScriptMissingAdvancedService\nSheets.Spreadsheets.get('a')";
+    let path = open(&mut main, &host, "Kode.js", text);
+    let messages = |h: &MockHost| -> Vec<String> {
+        h.diagnostics().get(&path).into_iter().flatten().map(|d| d.message.clone()).collect()
+    };
+    assert_eq!(messages(&host), ["Advanced service 'Drive' (Drive API) is not enabled in appsscript.json"]);
+    let actions = main.code_actions(&host.provider_document().unwrap(), Range::default());
+    let fix = actions.iter().find(|a| a.title == "Enable Drive API v3 in appsscript.json").unwrap();
+    assert_eq!(fix.edits[0].0, format!("{ROOT}/appsscript.json"));
+
+    let mut rows = services(&mut main, &host);
+    row_of(&mut rows, "Drive")["on"] = json!(true);
+    sent(&mut main, &host, "services", "save-services", json!({ "services": rows }));
+    assert_eq!(messages(&host), Vec::<String>::new());
+    // while the manifest isn't JSON, what it said before still counts
+    host.add_file("appsscript.json", "{");
+    let data = json!({ "project": ROOT, "created": [], "modified": ["appsscript.json"], "removed": [] }).to_string();
+    event(&mut main, &host, Event::from_other("files-changed".into(), data));
+    assert_eq!(messages(&host), Vec::<String>::new());
 }

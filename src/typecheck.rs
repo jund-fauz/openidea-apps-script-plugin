@@ -56,6 +56,8 @@ pub struct Request {
     pub types: Vec<String>,
     pub libraries: Vec<Library>,
     pub services: Vec<String>,
+    /// The types of names the Apps Script types declare differently.
+    pub retyped: BTreeMap<String, String>,
     pub strict: bool,
     /// The text of files that may differ from what is on disk.
     pub overlays: BTreeMap<String, String>,

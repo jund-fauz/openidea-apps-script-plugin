@@ -44,6 +44,12 @@ fn is_defined(t: &Tree, ident: Id) -> bool {
     }
 }
 
+/// Whether the file declares a global with `name = 1` outside of functions.
+pub fn is_defined_globally(file: &File, name: &str) -> bool {
+    let t = &file.tree;
+    t.ids().any(|id| t.ident(id) == Some(name) && is_defined(t, id) && t.enclosing_function(id).is_none())
+}
+
 pub fn missing(world: World<'_>) -> Vec<Missing> {
     let t = &world.file.tree;
     let idents = || t.ids().filter_map(|id| Some((id, t.ident(id)?)));

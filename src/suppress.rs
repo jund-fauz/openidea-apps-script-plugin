@@ -4,10 +4,11 @@
 use openidea_plugin::{Position, Range};
 
 use crate::model::File;
-use crate::{checks, imports};
+use crate::{checks, imports, services};
 
-const IDS: [(&str, &str); 3] = [
+const IDS: [(&str, &str); 4] = [
     ("AppsScriptMissingLibraryImport", imports::MISSING),
+    ("AppsScriptMissingAdvancedService", services::MISSING),
     ("AppsScriptJSDocStringEnum", checks::ENUM),
     ("AppsScriptFlattenedRest", checks::FLATTENED),
 ];
