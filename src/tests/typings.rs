@@ -167,6 +167,28 @@ fn array_methods_a_class_has_are_kept() {
 }
 
 #[test]
+fn classes_that_write_any_key_have_members_of_any_name() {
+    let added = |code: &str| generated(&Fixture::master(code)).0.contains(";\n[key: string]: any\n}");
+    for code in [
+        "class A { constructor(o) { o.each((k, v) => { if (!(k in this)) this[k] = v }) } }",
+        "class A { set(k) { this.o[k] = this[k] = 1 } }",
+        "class A { set = k => { this[k] = 1 } }",
+    ] {
+        assert!(added(code), "{code}");
+    }
+    for code in [
+        "class A { set(k) { this['a'] = 1; this[0] = 1; this.b = 1; k[k] = 1 } }",
+        "class A { set(k) { function f() { this[k] = 1 } } }",
+        "class A { set(k) { return { f() { this[k] = 1 } } } }",
+        "class A { static set(k) { this[k] = 1 } }",
+        "class A extends Array { set(k) { this[k] = 1 } }",
+        "function f(k) { this[k] = 1 }",
+    ] {
+        assert!(!added(code), "{code}");
+    }
+}
+
+#[test]
 fn other_declarations_of_a_library_are_kept() {
     let mut f = requests();
     let dts = "declare global {\n  const MASTER: typeof globalThis\n  interface Extra { a: string }\n}\nexport {}";

@@ -110,10 +110,37 @@ function isFlattened(parameter) {
 }
 
 /**
+ * Whether objects of a class get members only known at run time: `this[key] = value`, as wrappers of plain objects do.
+ * A class with a base is left out: in a list `this[index]` is an item.
+ */
+function hasUnknownMembers(node) {
+  if (node.heritageClauses?.length) return false
+  let found = false
+  const visit = it => {
+    // these have a `this` of their own
+    if (found || ts.isClassLike(it) || ts.isFunctionLike(it) && !ts.isArrowFunction(it)) return
+    if (ts.isBinaryExpression(it) && it.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      const target = it.left
+      if (ts.isElementAccessExpression(target) && target.expression.kind === ts.SyntaxKind.ThisKeyword &&
+        !ts.isStringLiteralLike(target.argumentExpression) && !ts.isNumericLiteral(target.argumentExpression)) {
+        found = true
+        return
+      }
+    }
+    ts.forEachChild(it, visit)
+  }
+  for (const member of node.members) {
+    if (!ts.getModifiers(member)?.some(it => it.kind === ts.SyntaxKind.StaticKeyword)) ts.forEachChild(member, visit)
+  }
+  return found
+}
+
+/**
  * Changes to the text TypeScript reads, so it understands code as Apps Script developers and WebStorm do:
  * - `@param {T} items` of `...items` is the type of each argument, where TypeScript reads it as that of the whole array,
  *   and arrays of T fit as well when the function flattens them;
  * - `@template` of a class belongs to the class, also after a `@typedef` in the same comment;
+ * - a class that writes `this[key]` has members of any name;
  * - a global `var` that is never changed is a constant, so `var MergeAll = 'MERGE_ALL'` keeps its value as its type;
  * - with [isLibrary], parameters without a documented type stay optional in the library's declarations.
  */
@@ -127,6 +154,7 @@ function findEdits(source, constants, isLibrary) {
       const template = text.indexOf('@template')
       if (template > 0 && /@(typedef|callback)\b/.test(text.slice(0, template))) insert(comment.pos + template, '*/ /** ')
     }
+    if (ts.isClassDeclaration(node) && hasUnknownMembers(node)) insert(node.members.pos, ' [key: string]: any;')
     if (!ts.isParameter(node)) return
     if (node.dotDotDotToken) {
       const type = ts.getJSDocParameterTags(node)[0]?.typeExpression?.type

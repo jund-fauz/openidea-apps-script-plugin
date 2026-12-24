@@ -27,7 +27,21 @@ function merge(type) { return type }
 function loose(a, b) { return a }
 /** @param {Object} event */
 function detail(event) { return event }
-Array.prototype.last = function () { return this[this.length - 1] }`)
+Array.prototype.last = function () { return this[this.length - 1] }
+/** @template T */
+class MObject {
+  /** @param {Object<string, T>} object */
+  constructor(object) { this.forEach((key, value) => { if (!(key in this)) this[key] = value }) }
+  /** @param {function(string, T): void} callback */
+  forEach(callback) {}
+  /** @return {string[]} */
+  keys() { return [] }
+}
+/**
+ * @param {Object} object
+ * @return {MObject}
+ */
+function initObject(object = {}) { return new MObject(object) }`)
 const child = spawn(process.execPath, [`${assets}/start-checker.cjs`, `${assets}/checker.cjs`, ...process.argv.slice(2)])
 child.stderr.pipe(process.stderr)
 const waiting = new Map()
@@ -52,6 +66,10 @@ async function check(name, code, wanted, {strict = false, other} = {}) {
     ['TS2322:count', 'TS2551:getNam', 'TS2304:missing'])
   await check('library types', "/** @type {MText} */\nconst text = MASTER.initText()\ntext.upper()\ntext.lower()\nMASTER.hidden\nMASTER.join(1, 'a')\n/** @type {MList<string>} */\nlet list\n[1].last()\nMASTER.loose()\nMASTER.detail({}).range",
     ['TS2339:lower', 'TS2339:hidden', 'TS2345:1'])
+  await check('members only known at run time', "const Keys = MASTER.initObject({ A: 'a', B: 'b' }), { A, B } = Keys\nKeys.A.length\nKeys.keys().nope\nclass Own { fill(key) { this[key] = 1 } }\nnew Own().any\nmissing()",
+    ['TS2339:nope', 'TS2304:missing'])
+  await check('members of other classes', "class Fixed { fill(key) { this['a'] = 1; function f() { this[key] = 1 }; ({ g() { this[key] = 1 } }) } static make(key) { this[key] = 1 } }\nnew Fixed().other\nclass Items extends Array { put(i) { this[i] = 1 } }\nnew Items().other",
+    ['TS2339:other', 'TS2339:other'])
   await check('import of a library global', 'const { initText, merge } = MASTER\ninitText().upper()', [])
   await check('flattened rest', "MASTER.add()\nMASTER.add({ rows: 1 }, [{ rows: 2 }])\nMASTER.add({ rows: 'x' })", ['TS2322:rows'])
   await check('string enums', "MASTER.merge(MASTER.MergeAll)\nMASTER.merge('MERGE_ROWS')\nMASTER.merge('OTHER')\nlet type = MASTER.MergeAll\ntype = MASTER.MergeRows\n/** @param {Left|Right} side */\nfunction move(side) {}\nmove('Left')\nmove('Down')",

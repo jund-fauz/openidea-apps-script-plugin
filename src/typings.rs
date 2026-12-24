@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde_json::json;
 
-use crate::ast::{FnKind, Id, Keyword, Kind};
+use crate::ast::{FnKind, Id, Keyword, Kind, Tree};
 use crate::jsdoc::{self, Template, TypeExpr};
 use crate::model::{Def, File, Library, SymbolKind, World, bound_by, declared_by};
 use crate::types::Ty;
@@ -143,6 +143,7 @@ fn is_written(file: &File, ident: Id) -> bool {
 /// - `{T}` of a rest parameter is the type of each argument, where TypeScript takes it for that of the whole array;
 ///   arrays of T fit as well if the function flattens them;
 /// - `@template` of a class belongs to the class, also after a `@typedef` in the same comment;
+/// - a class that writes `this[key]` has members of any name;
 /// - a global `var` that is never changed is a constant, whose value is its type;
 /// - parameters without a documented type are optional, also next to documented ones.
 ///
@@ -151,6 +152,7 @@ fn is_written(file: &File, ident: Id) -> bool {
 fn corrected(world: World<'_>, file: &File, constants: &HashSet<&str>) -> String {
     let t = &file.tree;
     let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    let open: HashSet<Id> = t.ids().filter_map(|id| class_with_unknown_members(t, id)).collect();
     for id in t.ids() {
         let node = t.node(id);
         match t.kind(id) {
@@ -168,6 +170,10 @@ fn corrected(world: World<'_>, file: &File, constants: &HashSet<&str>) -> String
                 if let Some(list) = ArrayClass::of(Def { file, id }) {
                     let end = node.end as usize - 1;
                     edits.push((end, end, list.source()));
+                }
+                if open.contains(&id) {
+                    let end = node.end as usize - 1;
+                    edits.push((end, end, ";\n[key: string]: any\n".into()));
                 }
             }
             Kind::Variable { keyword: Keyword::Var, declarators } if t.top_level().contains(&id) => {
@@ -189,6 +195,33 @@ fn corrected(world: World<'_>, file: &File, constants: &HashSet<&str>) -> String
         out.replace_range(start..end, &text);
     }
     out
+}
+
+/// The class whose objects `assignment` gives a member only known at run time: `this[key] = value`, as wrappers of plain
+/// objects do. A class with a base is left out: in a list `this[index]` is an item.
+fn class_with_unknown_members(t: &Tree, assignment: Id) -> Option<Id> {
+    let Kind::Assign { plain: true, target, .. } = t.kind(assignment) else { return None };
+    let Kind::Index { object, index } = t.kind(*target) else { return None };
+    let is_known = match t.kind(*index) {
+        Kind::Str(_) | Kind::Num(_) => true,
+        Kind::Template { exprs, .. } => exprs.is_empty(),
+        _ => false,
+    };
+    if is_known || !matches!(t.kind(*object), Kind::This) {
+        return None;
+    }
+    // whose `this` it is
+    let owner = t.ancestors(assignment).find(|a| match t.kind(*a) {
+        Kind::Function { kind, .. } => *kind != FnKind::Arrow,
+        Kind::Member { .. } => true,
+        _ => false,
+    })?;
+    let member = if t.is_function(owner) { t.parent(owner)? } else { owner };
+    let is_static = t.src(member).strip_prefix("static").is_some_and(|rest| rest.starts_with(char::is_whitespace));
+    // not a function that is the value of a field, which has a `this` of its own
+    let is_method = matches!(t.kind(member), Kind::Member { method, .. } if *method || member == owner);
+    let class = t.parent(member)?;
+    (is_method && !is_static && matches!(t.kind(class), Kind::Class { base: None, declaration: true, .. })).then_some(class)
 }
 
 /// Drops `@template T` of a method if its class has one too and no argument could tell what it is, as in
