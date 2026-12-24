@@ -133,7 +133,7 @@ fn save(key: &str, value: &impl Serialize) -> Result<(), Error> {
 
 pub fn libraries() -> Vec<LibraryConfig> {
     let mut all: Vec<LibraryConfig> = load(LIBRARIES);
-    // Up to 0.10.0 an imported library was stored as not enabled automatically, though it was.
+    // Up to 0.8.0-dev.5 an imported library was stored as not enabled automatically, though it was.
     if host::storage::get(AUTO_CHOSEN).ok().flatten().is_none() {
         all.iter_mut().filter(|l| l.paths.is_empty()).for_each(|l| l.auto_enable = true);
     }

@@ -31,4 +31,4 @@ Mencentang library hanya menyalakannya di editor. Kalau `appsscript.json` belum 
 
 ## Dampak SemVer
 
-MINOR: 0.13.0 menjadi 0.14.0.
+MINOR: 0.8.0-dev.9 menjadi 0.8.0-dev.10.

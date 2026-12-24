@@ -18,7 +18,7 @@ Enable menyalakan semua library di `appsscript.json`, juga yang diset "Don't Ena
 
 ## Konsekuensi
 
-0.10.0 dan sebelumnya menyimpan "tidak otomatis" untuk library yang diimpor. Library tanpa berkas jadi otomatis sekali saat update, jadi pilihan "Don't Enable Automatically" pada library seperti itu harus diset ulang sekali.
+0.8.0-dev.5 dan sebelumnya menyimpan "tidak otomatis" untuk library yang diimpor. Library tanpa berkas jadi otomatis sekali saat update, jadi pilihan "Don't Enable Automatically" pada library seperti itu harus diset ulang sekali.
 
 ## Dampak SemVer
 

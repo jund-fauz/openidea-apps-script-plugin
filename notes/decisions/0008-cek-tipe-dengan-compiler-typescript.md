@@ -35,4 +35,4 @@ Plugin WebStorm 2.4.0 mengecek skrip dengan compiler TypeScript (keputusan 0003 
 
 ## Dampak SemVer
 
-MINOR: fitur baru yang kompatibel, 0.9.2 menjadi 0.10.0.
+MINOR: fitur baru yang kompatibel, 0.8.0-dev.4 menjadi 0.8.0-dev.5.

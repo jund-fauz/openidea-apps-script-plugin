@@ -23,7 +23,7 @@ Pengguna meminta dialog yang sama 1-on-1 dengan plugin WebStorm. Halaman pengatu
 
 ## Konsekuensi
 
-Yang masih beda di 0.11.0 dan sedang dikerjakan: mode cek tipe diubah di Settings, file dipilih satu per satu, belum ada opsi 2 spasi, dan belum ada tombol Apply. Visibility dan jenis file hanya tampilan.
+Yang masih beda di 0.8.0-dev.6 dan sedang dikerjakan: mode cek tipe diubah di Settings, file dipilih satu per satu, belum ada opsi 2 spasi, dan belum ada tombol Apply. Visibility dan jenis file hanya tampilan.
 
 ## Dampak SemVer
 

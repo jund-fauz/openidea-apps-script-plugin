@@ -25,10 +25,11 @@
 | [0013](decisions/0013-kelas-dengan-key-saat-jalan.md) | Kelas yang menulis `this[key]` punya anggota dengan nama apa pun | Berlaku |
 | [0014](decisions/0014-objek-sebagai-string.md) | Objek kelas boleh dipakai sebagai argumen string | Berlaku |
 | [0015](decisions/0015-centang-menambah-ke-appsscript-json.md) | Mencentang library menambahkannya ke `appsscript.json` | Berlaku |
+| [0016](decisions/0016-nomor-build-yang-belum-dirilis.md) | Build yang belum dirilis bernomor `-dev.N` | Berlaku |
 
 ## Jurnal
 
-- [2026-12-24](journal/2026-12-24.md): key hasil `initObject` tidak lagi error, 0.12.1; objek kelas sebagai argumen string, 0.13.0; mencentang library menambahkannya ke `appsscript.json`, 0.14.0
-- [2026-12-23](journal/2026-12-23.md): import dari `appsscript.json`, 0.6.0; ikon plugin, 0.7.0; tanpa `jsconfig.json`, 0.8.0; schema dari paket JSR, 0.9.0; cek tipe dengan compiler TypeScript, 0.10.0; dialog, perilaku dan tipe seperti plugin WebStorm, 0.11.0; sisa dialog dan tipe, 0.12.0
+- [2026-12-24](journal/2026-12-24.md): key hasil `initObject` tidak lagi error, 0.8.0-dev.8; objek kelas sebagai argumen string, 0.8.0-dev.9; mencentang library menambahkannya ke `appsscript.json`, 0.8.0-dev.10; nomor `-dev.N`
+- [2026-12-23](journal/2026-12-23.md): import dari `appsscript.json`, 0.6.0; ikon plugin, 0.7.0; tanpa `jsconfig.json`, 0.8.0-dev.1; schema dari paket JSR, 0.8.0-dev.2; cek tipe dengan compiler TypeScript, 0.8.0-dev.5; dialog, perilaku dan tipe seperti plugin WebStorm, 0.8.0-dev.6; sisa dialog dan tipe, 0.8.0-dev.7
 - [2026-12-22](journal/2026-12-22.md): versi library, sambungan otomatis, 0.3.0; ID baru, 0.4.0; siap registry, 0.5.0
 - [2026-12-21](journal/2026-12-21.md): port pertama, 0.1.0; tipe dibawa plugin, 0.2.0

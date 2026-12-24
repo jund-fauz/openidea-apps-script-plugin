@@ -29,4 +29,4 @@ Saat jalan, JavaScript memanggil `toString()` ketika objek dipakai sebagai strin
 
 ## Dampak SemVer
 
-MINOR: 0.12.1 menjadi 0.13.0.
+MINOR: 0.8.0-dev.8 menjadi 0.8.0-dev.9.

@@ -28,7 +28,7 @@
 
 - `{A|B}` bukan enum: nama satu huruf besar (boleh diikuti satu angka) dianggap parameter tipe, sama seperti plugin asli.
 
-## Host OpenIDEA (0.11.0)
+## Host OpenIDEA (0.8.0-dev.6)
 
 - **`project.write_file` gagal dengan `Invalid` pada dokumen yang belum disimpan.** Pakai edit dokumen. Edit di belakang layar (`apply_document_edits`) tidak masuk riwayat undo; `ctx.editor().apply_edits` masuk. Plugin tidak bisa menyimpan dokumen.
 - **Id timer unik per plugin, bukan per jendela.** Menjadwalkan id yang sama dari jendela lain menggantikannya.

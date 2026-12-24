@@ -26,4 +26,4 @@
 
 ## Dampak SemVer
 
-PATCH: 0.12.0 menjadi 0.12.1.
+PATCH: 0.8.0-dev.7 menjadi 0.8.0-dev.8.

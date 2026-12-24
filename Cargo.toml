@@ -1,6 +1,6 @@
 [package]
 name = "openidea-plugin-apps-script"
-version = "0.14.0"
+version = "0.8.0-dev.10"
 edition = "2024"
 license = "GPL-3.0-only"
 publish = false

@@ -17,7 +17,7 @@ Pengguna meminta sisa beda dialog dengan plugin WebStorm ditutup.
 
 ## Konsekuensi
 
-- Nilai `type-check` dari 0.10.0 dan 0.11.0 tidak terbawa: host tidak memberikan nilai kunci yang tidak ada di schema.
+- Nilai `type-check` dari 0.8.0-dev.5 dan 0.8.0-dev.6 tidak terbawa: host tidak memberikan nilai kunci yang tidak ada di schema.
 - Opsi indent 2 spasi belum ada. API OpenIDEA tidak punya jalannya selain menulis berkas di proyek pengguna (`.editorconfig` atau `.openidea/settings.toml`); menunggu keputusan pengguna.
 
 ## Dampak SemVer
