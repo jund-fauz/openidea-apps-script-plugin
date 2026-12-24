@@ -185,16 +185,19 @@ pub fn replace_in_projects(old: &str, new: Option<&str>) -> Result<(), Error> {
     Ok(())
 }
 
+pub fn is_identifier(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars.next().is_some_and(|c| c.is_alphabetic() || c == '_' || c == '$')
+        && chars.all(|c| c.is_alphanumeric() || c == '_' || c == '$')
+}
+
 /// Why a library can't have this name.
 pub fn name_problem(name: &str, own: Option<&str>, libraries: &[LibraryConfig]) -> Option<String> {
-    let mut chars = name.chars();
-    let is_identifier = chars.next().is_some_and(|c| c.is_alphabetic() || c == '_' || c == '$')
-        && chars.all(|c| c.is_alphanumeric() || c == '_' || c == '$');
     if name.is_empty() {
         Some("Library name cannot be empty.".into())
     } else if name.eq_ignore_ascii_case(BASE) {
         Some(format!("'{name}' is reserved as the base Apps Script types library."))
-    } else if !is_identifier {
+    } else if !is_identifier(name) {
         Some(format!("'{name}' is not a JavaScript name. Use the library's identifier in the script, such as MASTER."))
     } else if own != Some(name) && libraries.iter().any(|l| l.name == name) {
         Some(format!("A library named '{name}' is already configured."))

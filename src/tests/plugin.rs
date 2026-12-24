@@ -16,7 +16,8 @@ const CAPABILITIES: [&str; 9] = [
     "project.structure",
 ];
 const TYPES: &str = "node_modules/@types/google-apps-script";
-const COMMANDS: [&str; 15] = [
+const COMMANDS: [&str; 16] = [
+    "advanced-services",
     "enable", "disable", "manage", "import-library", "configure", "optimize-imports",
     "toggle-library", "open-folder", "show-permissions", "show-settings",
     "change-version", "set-up-clasp", "toggle-base", "retry-versions", "show-targets",
@@ -1416,7 +1417,7 @@ fn existing_libraries_are_imported_from_the_manifest() {
     let host = host();
     let mut main = Main::default();
     let import = |main: &mut Main, names: Value| sent(main, &host, "settings", "import", json!({ "names": names }));
-    assert_eq!(import(&mut main, json!([]))["text"], "The project has no appsscript.json to import libraries from.");
+    assert_eq!(import(&mut main, json!([]))["text"], "The project has no appsscript.json.");
     with_clasp(&host);
     run(&mut main, &host, "enable", None);
     let mut page = Settings::open(&mut main, &host);
@@ -1508,6 +1509,7 @@ fn every_dialog_is_declared() {
     let manifest = include_str!("../../plugin.toml").replace("\r\n", "\n");
     for view in [
         "settings", "add-library", "edit-library", "import-libraries", "attach-files", "attach-folders", "clasp",
+        "services",
     ] {
         assert!(manifest.contains(&format!("[[contributes.dialogs]]\nid = \"{view}\"\n")), "{view}");
     }
@@ -1781,4 +1783,81 @@ fn newer_syntax_is_a_problem_in_files_apps_script_gets() {
     let code = open(&mut main, &host, "src/Kode.js", "let b\nb ??= 1");
     assert!(!found(&host, &tool));
     assert!(found(&host, &code));
+}
+
+// Advanced services
+
+/// Opens the dialog, and returns its rows.
+fn services(main: &mut Main, host: &MockHost) -> Vec<Value> {
+    run(main, host, "advanced-services", None);
+    shown(main, host, "services")["services"].as_array().unwrap().clone()
+}
+
+fn row_of<'a>(rows: &'a mut [Value], symbol: &str) -> &'a mut Value {
+    rows.iter_mut().find(|r| r["symbol"] == symbol).unwrap()
+}
+
+#[test]
+fn advanced_services_are_chosen_in_a_dialog() {
+    let host = host();
+    let mut main = unlisted(&host);
+    let mut rows = services(&mut main, &host);
+    assert!(rows.iter().all(|r| r["on"] == false));
+    let drive = row_of(&mut rows, "Drive");
+    assert_eq!((&drive["version"], &drive["versions"]), (&json!("v3"), &json!(["v3", "v2"])));
+    drive["on"] = json!(true);
+    let chat = row_of(&mut rows, "Chat");
+    chat["on"] = json!(true);
+    chat["symbol"] = json!("MASTER 1");
+    let answer = sent(&mut main, &host, "services", "save-services", json!({ "services": rows }));
+    assert!(answer["text"].as_str().unwrap().contains("not a JavaScript name"));
+    assert_eq!(read(&host, "appsscript.json").unwrap(), EMPTY);
+    row_of(&mut rows, "MASTER 1")["symbol"] = json!(" Talk ");
+    assert_eq!(sent(&mut main, &host, "services", "save-services", json!({ "services": rows }))["op"], "close");
+    let found = |host: &MockHost| -> Vec<String> {
+        let found = crate::versions::parse_services(&read(host, "appsscript.json").unwrap());
+        found.into_iter().map(|s| format!("{} {} {}", s.symbol, s.id, s.version)).collect()
+    };
+    assert_eq!(found(&host), ["Talk chat v1", "Drive drive v3"]);
+    // the editor knows the name at once
+    assert!(library(&host, ".services.d.ts").unwrap().contains("declare var Talk: any"));
+
+    // the same dialog changes and removes them
+    let mut rows = services(&mut main, &host);
+    assert_eq!(rows.iter().filter(|r| r["on"] == true).count(), 2);
+    row_of(&mut rows, "Talk")["on"] = json!(false);
+    row_of(&mut rows, "Drive")["version"] = json!("v2");
+    assert_eq!(sent(&mut main, &host, "services", "save-services", json!({ "services": rows }))["op"], "close");
+    assert_eq!(found(&host), ["Drive drive v2"]);
+    assert!(!library(&host, ".services.d.ts").unwrap().contains("Talk"));
+}
+
+#[test]
+fn unknown_services_of_the_manifest_are_kept() {
+    let host = host();
+    let mut main = unlisted(&host);
+    let text = r#"{"dependencies":{"enabledAdvancedServices":[{"userSymbol":"Old","version":"v3","serviceId":"analytics"}]}}"#;
+    host.add_file("appsscript.json", text);
+    let mut rows = services(&mut main, &host);
+    let old = rows.last().unwrap();
+    assert_eq!((&old["title"], &old["on"], &old["versions"]), (&json!("analytics"), &json!(true), &json!(["v3"])));
+    assert_eq!(sent(&mut main, &host, "services", "save-services", json!({ "services": rows }))["op"], "close");
+    assert_eq!(read(&host, "appsscript.json").unwrap(), text);
+    row_of(&mut rows, "Sheets")["on"] = json!(true);
+    sent(&mut main, &host, "services", "save-services", json!({ "services": rows }));
+    assert_eq!(crate::versions::parse_services(&read(&host, "appsscript.json").unwrap()).len(), 2);
+}
+
+#[test]
+fn advanced_services_need_a_manifest_that_may_be_written() {
+    let capabilities: Vec<&str> = CAPABILITIES.into_iter().filter(|c| *c != "project.write").collect();
+    let host = host_with(&capabilities);
+    let mut main = Main::default();
+    run(&mut main, &host, "advanced-services", None);
+    assert!(said(&host, "Apps Script", "The project has no appsscript.json."));
+    host.add_file("appsscript.json", EMPTY);
+    let mut rows = services(&mut main, &host);
+    row_of(&mut rows, "Docs")["on"] = json!(true);
+    let answer = sent(&mut main, &host, "services", "save-services", json!({ "services": rows }));
+    assert!(answer["text"].as_str().unwrap().starts_with("Allow the plugin to write project files"));
 }

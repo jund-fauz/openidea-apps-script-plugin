@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::environment::{self as env, Sources, slashes};
+use crate::services::Service;
 
 pub const MANIFEST: &str = "appsscript.json";
 pub const CLASP_FILE: &str = ".clasp.json";
@@ -96,11 +97,16 @@ pub fn parse(text: &str) -> Vec<Dependency> {
     out
 }
 
-/// The names of the advanced services a manifest turns on, such as `Sheets`.
-pub fn parse_services(text: &str) -> Vec<String> {
+/// The advanced services a manifest turns on.
+pub fn parse_services(text: &str) -> Vec<Service> {
     let manifest = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')).unwrap_or_default();
     let services = manifest.pointer("/dependencies/enabledAdvancedServices").and_then(Value::as_array);
-    services.into_iter().flatten().filter_map(|s| string(s, "userSymbol")).collect()
+    services.into_iter().flatten().filter_map(service).collect()
+}
+
+fn service(entry: &Value) -> Option<Service> {
+    let part = |key| string(entry, key).unwrap_or_default();
+    Some(Service { symbol: string(entry, "userSymbol")?, id: part("serviceId"), version: part("version") })
 }
 
 /// The path and text of the project's manifest: in the `rootDir` of `.clasp.json`, the project
@@ -220,16 +226,24 @@ pub fn with_library(text: &str, library: &Dependency) -> Option<String> {
     if !is_valid(text) || parse(text).iter().any(|d| d.name == library.name) {
         return None;
     }
+    let result = with_dependency(text, "libraries", &[
+        ("userSymbol", json!(library.name)),
+        ("version", json!(library.version.unwrap_or(0).to_string())),
+        ("libraryId", json!(library.script_id)),
+        ("developmentMode", json!(library.version.is_none())),
+    ])?;
+    parse(&result).contains(library).then_some(result)
+}
+
+/// The manifest with one more entry at the end of a list in its dependencies.
+fn with_dependency(text: &str, list: &str, properties: &[(&str, Value)]) -> Option<String> {
     let root = text.find('{')?;
-    let quoted = |value: &str| serde_json::to_string(value).ok();
-    let mut lines = vec![
-        "{".to_owned(),
-        format!("\t\"userSymbol\": {},", quoted(&library.name)?),
-        format!("\t\"version\": \"{}\",", library.version.unwrap_or(0)),
-        format!("\t\"libraryId\": {},", quoted(&library.script_id)?),
-        format!("\t\"developmentMode\": {}", library.version.is_none()),
-        "}".to_owned(),
-    ];
+    let mut lines = vec!["{".to_owned()];
+    for (at, (key, value)) in properties.iter().enumerate() {
+        let comma = if at + 1 < properties.len() { "," } else { "" };
+        lines.push(format!("\t\"{key}\": {value}{comma}"));
+    }
+    lines.push("}".to_owned());
     let wrap = |lines: &mut Vec<String>, first: &str, last: &str| {
         lines.iter_mut().for_each(|l| l.insert(0, '\t'));
         lines.insert(0, first.to_owned());
@@ -238,18 +252,18 @@ pub fn with_library(text: &str, library: &Dependency) -> Option<String> {
     // the innermost part that is there already gets the rest
     let (open, depth) = match container(text, root, "dependencies", '{') {
         None => {
-            wrap(&mut lines, "\"libraries\": [", "]");
+            wrap(&mut lines, &format!("\"{list}\": ["), "]");
             wrap(&mut lines, "\"dependencies\": {", "}");
             (root, 1)
         }
         Some(dependencies) => {
             let dependencies = dependencies.ok()?;
-            match container(text, dependencies, "libraries", '[') {
+            match container(text, dependencies, list, '[') {
                 None => {
-                    wrap(&mut lines, "\"libraries\": [", "]");
+                    wrap(&mut lines, &format!("\"{list}\": ["), "]");
                     (dependencies, 2)
                 }
-                Some(libraries) => (libraries.ok()?, 3),
+                Some(entries) => (entries.ok()?, 3),
             }
         }
     };
@@ -273,7 +287,7 @@ pub fn with_library(text: &str, library: &Dependency) -> Option<String> {
         }
         None => lines.concat().replace('\t', ""),
     };
-    let result = if !is_empty {
+    Some(if !is_empty {
         let gap = if gap.contains('\n') { gap } else if unit.is_some() { " " } else { "" };
         format!("{},{gap}{added}{}", &text[..end], &text[end..])
     } else if let Some(unit) = unit {
@@ -281,8 +295,66 @@ pub fn with_library(text: &str, library: &Dependency) -> Option<String> {
         format!("{}{newline}{indent}{added}{newline}{outer}{}", &text[..end], &text[close..])
     } else {
         format!("{}{added}{}", &text[..end], &text[close..])
+    })
+}
+
+/// What becomes of the advanced services of a manifest: `Some` of its entry with this name, or a new
+/// one with `None`, gets the second value, and is removed without one.
+pub type ServiceChange = (Option<String>, Option<Service>);
+
+/// The manifest with its advanced services changed. The rest keeps its formatting. `None` when an
+/// entry isn't there or can't be changed.
+pub fn with_services(text: &str, changes: &[ServiceChange]) -> Option<String> {
+    const LIST: &str = "enabledAdvancedServices";
+    if !is_valid(text) {
+        return None;
+    }
+    let mut out = text.to_owned();
+    let list = container(text, text.find('{')?, "dependencies", '{')
+        .and_then(Result::ok)
+        .and_then(|open| container(text, open, LIST, '['))
+        .and_then(Result::ok);
+    let entries = list.and_then(|open| items(text, open)).map(|(entries, _)| entries).unwrap_or_default();
+    let symbol = |entry: &str| Some(service(&serde_json::from_str(entry).ok()?)?.symbol);
+    // the positions are those of the old text, so the last entry is changed first
+    let mut old = Vec::new();
+    for (from, to) in changes {
+        if let Some(from) = from {
+            old.push((entries.iter().position(|e| symbol(e).as_ref() == Some(from))?, to));
+        }
+    }
+    old.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    let start = |at: usize| entries[at].as_ptr() as usize - text.as_ptr() as usize;
+    for (at, to) in old {
+        let end = start(at) + entries[at].len();
+        if let Some(to) = to {
+            let entry = with_property(entries[at], "userSymbol", &json!(to.symbol).to_string());
+            let entry = with_property(&entry, "version", &json!(to.version).to_string());
+            out.replace_range(start(at)..end, &entry);
+        } else {
+            // those after it are gone or changed already, in `out`
+            let (mut remaining, close) = items(&out, list?)?;
+            remaining.retain(|e| !e.is_empty());
+            let place = |entry: &str| entry.as_ptr() as usize - out.as_ptr() as usize;
+            let range = match (at.checked_sub(1).map(|i| remaining[i]), remaining.get(at + 1)) {
+                (_, Some(next)) => start(at)..place(next),
+                (Some(previous), None) => place(previous) + previous.len()..end,
+                (None, None) => list? + 1..close,
+            };
+            out.replace_range(range, "");
+        }
+    }
+    for (_, to) in changes.iter().filter(|(from, _)| from.is_none()) {
+        let to = to.as_ref()?;
+        let properties = [("userSymbol", json!(to.symbol)), ("version", json!(to.version)), ("serviceId", json!(to.id))];
+        out = with_dependency(&out, LIST, &properties)?;
+    }
+    let found = parse_services(&out);
+    let is_done = |(from, to): &ServiceChange| match to {
+        Some(to) => found.iter().any(|s| s.symbol == to.symbol && s.version == to.version),
+        None => from.as_ref().is_some_and(|name| changes.iter().flat_map(|c| &c.1).any(|s| s.symbol == *name) || found.iter().all(|s| s.symbol != *name)),
     };
-    parse(&result).contains(library).then_some(result)
+    (is_valid(&out) && changes.iter().all(is_done)).then_some(out)
 }
 
 /// The script id in what the user entered: the id itself, or the address of the script or library.

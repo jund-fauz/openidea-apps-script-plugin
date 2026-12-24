@@ -17,7 +17,7 @@ use crate::model::{Edit, File, Library, World};
 use crate::typecheck::{self, Checker, Mode};
 use crate::typings;
 use crate::versions::{self, Dependency, Problem};
-use crate::{checks, completion, hints, hover, imports, suppress, syntax};
+use crate::{checks, completion, hints, hover, imports, services, suppress, syntax};
 
 mod dialogs;
 
@@ -657,6 +657,10 @@ impl Main {
             });
         }
         files.push(env::write_bundled(&folder, typings::ES2025_NAME, typings::ES2025));
+        let manifest = versions::read_manifest(project).map(|(_, text)| text).unwrap_or_default();
+        let path = format!("{folder}/{}.services.d.ts", key_of(root));
+        env::write_changed(&path, &services::declarations(&versions::parse_services(&manifest), &state.types));
+        files.push(path);
         env::write_changed(&config_base(root)?, &typings::base_config(&files));
         project.set_script_libraries(&ScriptLibraries { files, lib: typings::LIBS.map(String::from).into(), shared_globals: true })
     }
@@ -774,8 +778,8 @@ impl Main {
             Entry::Command { label, id, arg: Some(arg) } => StatusMenuEntry::action(label, id).with_argument(&arg),
         }));
         if entries.len() > MAX_MENU {
-            // the last three are for all libraries
-            let end = entries.split_off(entries.len() - 3);
+            // the last four are for the whole project
+            let end = entries.split_off(entries.len() - 4);
             entries.truncate(MAX_MENU - 1 - end.len());
             entries.push(StatusMenuEntry::action("More...", "manage"));
             entries.extend(end);
@@ -824,6 +828,7 @@ impl Main {
         }
         out.push(Entry::Separator);
         out.push(entry(IMPORT, "import-library"));
+        out.push(entry("Advanced Google Services...", "advanced-services"));
         out.push(entry("Configure Apps Script Environment...", "configure"));
         out
     }
@@ -1183,7 +1188,7 @@ enum Choice {
 
 fn read_valid_manifest(project: &Project) -> Result<(String, String), Error> {
     let Some((path, text)) = versions::read_manifest(project) else {
-        return Err(Error::Invalid("The project has no appsscript.json to import libraries from.".into()));
+        return Err(Error::Invalid("The project has no appsscript.json.".into()));
     };
     if !versions::is_valid(&text) {
         return Err(Error::Invalid(format!("{path} is not valid JSON.")));
@@ -1332,13 +1337,17 @@ fn type_request(
         format!("{folder}/{}", typings::BUNDLED_NAME)
     };
     let manifest = project.read_file(&format!("{script}/{}", versions::MANIFEST)).unwrap_or_default();
+    let services = versions::parse_services(&manifest);
+    // those of this script, which the project's own may differ from
+    let declared = format!("{folder}/{}.services.d.ts", key_of(script));
+    overlays.insert(declared.clone(), services::declarations(&services, &state.types));
     typecheck::Request {
         id: 0,
         file: path.to_owned(),
         project: sources,
-        types: vec![types, format!("{folder}/{}", typings::ES2025_NAME)],
+        types: vec![types, format!("{folder}/{}", typings::ES2025_NAME), declared],
         libraries,
-        services: versions::parse_services(&manifest),
+        services: services.into_iter().map(|s| s.symbol).collect(),
         strict: typecheck::mode() == Mode::Strict,
         overlays,
     }
@@ -1582,6 +1591,7 @@ impl Main {
             ("manage", _) => self.manage(&needed()?, ctx),
             ("import-library", _) => self.import_libraries(&needed()?),
             ("configure", _) => self.configure(),
+            ("advanced-services", _) => needed().and_then(|project| self.choose_services(&project)),
             ("change-version", name) => self.change_version(&needed()?, ctx, name),
             ("set-up-clasp", _) => needed().and_then(|_| self.set_up_clasp()),
             ("retry-versions", _) => {

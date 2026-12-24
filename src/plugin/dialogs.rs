@@ -11,9 +11,10 @@ use serde_json::{Value, json};
 
 use super::{
     API_URL, Choice, INSTALL_CLASP, LOG_IN, MAY_NOT_WRITE, Main, NODE_URL, Picked, key_of, list_versions, pick_version,
-    read_valid_manifest, request_versions, root_of,
+    read_valid_manifest, request_versions, root_of, write_manifest,
 };
 use crate::environment::{self as env, LibraryConfig, slashes};
+use crate::services::{self, APIS, Service};
 use crate::typecheck::{self, Mode};
 use crate::versions::{self, Dependency};
 
@@ -24,9 +25,11 @@ const EDIT: &str = "edit-library";
 const IMPORT: &str = "import-libraries";
 const FILES: &str = "attach-files";
 const FOLDERS: &str = "attach-folders";
+const SERVICES: &str = "services";
 /// Starts the timer that checks clasp, which would take too long while the page waits.
 pub const CHECK_CLASP: &str = "clasp:";
 const START_DELAY_MS: u32 = 250;
+const SERVICES_URL: &str = "https://developers.google.com/apps-script/guides/services/advanced";
 const OWN_FILES: &str = "Own files";
 const NOT_A_SCRIPT: &str = "Choose a .js, .gs or .d.ts file.";
 
@@ -94,6 +97,53 @@ impl Row {
     }
 }
 
+/// An advanced service as the page has it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+struct ServiceRow {
+    /// Its name in the manifest, if that has it.
+    from: Option<String>,
+    title: String,
+    on: bool,
+    #[serde(flatten)]
+    service: Service,
+    versions: Vec<String>,
+}
+
+/// All services that can be chosen, with those of a manifest switched on.
+fn service_rows(manifest: &str) -> Vec<ServiceRow> {
+    let mut enabled = versions::parse_services(manifest);
+    let row = |api: &services::Api, service: Service, from: Option<String>| {
+        let mut versions: Vec<_> = api.versions.iter().map(|v| (*v).to_owned()).collect();
+        if !versions.contains(&service.version) {
+            versions.push(service.version.clone());
+        }
+        ServiceRow { on: from.is_some(), from, title: api.title.to_owned(), service, versions }
+    };
+    let mut rows = Vec::new();
+    for api in &APIS {
+        let is_this = |s: &Service| services::api_of(s).is_some_and(|a| std::ptr::eq(a, api));
+        let before = rows.len();
+        // the same one may be there twice, with different versions
+        for service in enabled.extract_if(.., |s| is_this(s)) {
+            let from = Some(service.symbol.clone());
+            rows.push(row(api, service, from));
+        }
+        if rows.len() == before {
+            let new = Service { symbol: api.symbol.into(), id: api.id.into(), version: api.versions[0].into() };
+            rows.push(row(api, new, None));
+        }
+    }
+    rows.extend(enabled.into_iter().map(|service| ServiceRow {
+        from: Some(service.symbol.clone()),
+        title: if service.id.is_empty() { service.symbol.clone() } else { service.id.clone() },
+        on: true,
+        versions: vec![service.version.clone()],
+        service,
+    }));
+    rows
+}
+
 /// What a page sends. Which fields are there depends on `op`.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
@@ -101,6 +151,7 @@ struct Message {
     op: String,
     rows: Vec<Row>,
     row: Row,
+    services: Vec<ServiceRow>,
     index: Option<usize>,
     names: Vec<String>,
     removed: Vec<String>,
@@ -186,6 +237,48 @@ impl Main {
     /// Opens the steps that install clasp and log in to it, and checks the result.
     pub(super) fn set_up_clasp(&mut self) -> Result<(), Error> {
         host::reveal_view(CLASP)
+    }
+
+    /// Opens the advanced services of the project's manifest.
+    pub(super) fn choose_services(&mut self, project: &Project) -> Result<(), Error> {
+        let (_, text) = read_valid_manifest(project)?;
+        let content = json!({ "kind": SERVICES, "services": service_rows(&text) });
+        self.open_with(&root_of(project)?, SERVICES, content)
+    }
+
+    /// Writes the chosen advanced services to the manifest.
+    fn save_services(&mut self, project: &Project, ctx: &Invocation, rows: Vec<ServiceRow>) -> Result<(), Error> {
+        // read again: the dialog may have been open for a while
+        let (path, text) = read_valid_manifest(project)?;
+        let before = versions::parse_services(&text);
+        let mut changes = Vec::new();
+        for mut row in rows {
+            row.service.symbol = row.service.symbol.trim().to_owned();
+            let to = row.on.then_some(row.service);
+            let is_same = row.from.is_some() && to.as_ref().is_some_and(|s| before.contains(s) && Some(&s.symbol) == row.from.as_ref());
+            if !is_same && (row.from.is_some() || to.is_some()) {
+                changes.push((row.from, to));
+            }
+        }
+        if changes.is_empty() {
+            return Ok(());
+        }
+        let is_changed = |s: &&Service| changes.iter().any(|(from, _)| from.as_ref() == Some(&s.symbol));
+        let kept = before.iter().filter(|s| !is_changed(s)).cloned();
+        let after: Vec<_> = kept.chain(changes.iter().filter_map(|(_, to)| to.clone())).collect();
+        let libraries: Vec<_> = versions::parse(&text).into_iter().map(|d| d.name).collect();
+        if let Some(problem) = services::problem(&after, &libraries) {
+            return Err(Error::Invalid(problem));
+        }
+        let text = versions::with_services(&text, &changes)
+            .ok_or_else(|| Error::Invalid(format!("The advanced services in {path} could not be changed.")))?;
+        match write_manifest(project, ctx, &path, &text) {
+            Err(Error::Denied(_)) => return Err(Error::Invalid(MAY_NOT_WRITE.into())),
+            done => done?,
+        }
+        self.load(project)?;
+        self.show_status(project);
+        Ok(())
     }
 
     /// Opens a dialog that is about something the settings page sent.
@@ -503,6 +596,12 @@ impl Main {
                 done?;
             }
             "clasp" => self.set_up_clasp()?,
+            "services" => self.choose_services(needed()?)?,
+            // Advanced services
+            "save-services" => {
+                self.save_services(needed()?, ctx, message.services)?;
+                close();
+            }
             "checks" => host::open_settings(Some("checks"))?,
             // A library
             "attach-file" | "attach-folder" => {
@@ -579,6 +678,7 @@ impl Main {
             "node" => host::open_url(NODE_URL)?,
             "api" => host::open_url(API_URL)?,
             "open" => host::open_url(&message.text)?,
+            "about-services" => host::open_url(SERVICES_URL)?,
             other => return Err(Error::NotFound(format!("message {other}"))),
         }
         Ok(())

@@ -27,10 +27,11 @@
 | [0015](decisions/0015-centang-menambah-ke-appsscript-json.md) | Mencentang library menambahkannya ke `appsscript.json` | Berlaku |
 | [0016](decisions/0016-nomor-build-yang-belum-dirilis.md) | Build yang belum dirilis bernomor `-dev.N` | Berlaku |
 | [0017](decisions/0017-fungsi-es2025-sintaks-es2020.md) | Fungsi sampai ES2025, sintaks sampai ES2020 | Berlaku |
+| [0018](decisions/0018-layanan-lanjutan-google.md) | Layanan lanjutan Google dipilih di dialog | Berlaku |
 
 ## Jurnal
 
-- [2026-12-24](journal/2026-12-24.md): key hasil `initObject` tidak lagi error, 0.8.0-dev.8; objek kelas sebagai argumen string, 0.8.0-dev.9; mencentang library menambahkannya ke `appsscript.json`, 0.8.0-dev.10; nomor `-dev.N`; fungsi ES2025 dan sintaks ES2020, 0.8.0-dev.11
+- [2026-12-24](journal/2026-12-24.md): key hasil `initObject` tidak lagi error, 0.8.0-dev.8; objek kelas sebagai argumen string, 0.8.0-dev.9; mencentang library menambahkannya ke `appsscript.json`, 0.8.0-dev.10; nomor `-dev.N`; fungsi ES2025 dan sintaks ES2020, 0.8.0-dev.11; layanan lanjutan Google, 0.8.0-dev.12
 - [2026-12-23](journal/2026-12-23.md): import dari `appsscript.json`, 0.6.0; ikon plugin, 0.7.0; tanpa `jsconfig.json`, 0.8.0-dev.1; schema dari paket JSR, 0.8.0-dev.2; cek tipe dengan compiler TypeScript, 0.8.0-dev.5; dialog, perilaku dan tipe seperti plugin WebStorm, 0.8.0-dev.6; sisa dialog dan tipe, 0.8.0-dev.7
 - [2026-12-22](journal/2026-12-22.md): versi library, sambungan otomatis, 0.3.0; ID baru, 0.4.0; siap registry, 0.5.0
 - [2026-12-21](journal/2026-12-21.md): port pertama, 0.1.0; tipe dibawa plugin, 0.2.0

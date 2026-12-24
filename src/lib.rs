@@ -11,6 +11,7 @@ mod jsdoc;
 mod model;
 mod parse;
 mod plugin;
+mod services;
 mod suppress;
 mod syntax;
 mod typecheck;

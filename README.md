@@ -21,6 +21,10 @@ Switching on a library that `appsscript.json` doesn't list adds it there: choose
 from your other projects, or the `.clasp.json` of the library's attached folder; else the plugin asks for it. Switching a
 library off leaves `appsscript.json` as it is. Libraries set to **Don't Enable Automatically** stay off when the environment is switched on.
 
+**Advanced Google Services...** turns on services such as the Drive or Sheets API, like **Services** in the Apps Script
+editor: tick one, and choose its version and identifier. Unticking removes it. OK writes them to `appsscript.json`. A
+script with a Google Cloud project of its own also needs the API enabled in that project.
+
 **Configure Apps Script Environment...** (also a button in Settings > Plugins > Apps Script Environment) shows the
 project's status and a table of the libraries. Tick **Active in Project** to use a library, and choose its version with
 **Version...**. Add, edit, import or remove them there; nothing is saved before OK or
@@ -72,14 +76,14 @@ project's `node_modules`.
 - `project.structure` (high risk) gives the types and libraries to the language server. It needs a trusted project.
 - `process:clasp` (optional, high risk) downloads the libraries `appsscript.json` names, and lists their versions.
 - `process:node` (optional, high risk) runs the type checker, one process per project.
-- `project.write` (optional, high risk) writes the libraries you switch on, and the versions you choose, to `appsscript.json`.
+- `project.write` (optional, high risk) writes the libraries and advanced services you choose, and their versions, to `appsscript.json`.
 - `editor.write` (optional) runs Optimize Imports; `clipboard` (optional) copies the commands that set up clasp.
 
 The plugin itself makes no network requests.
 
 ## What it writes
 
-In the project, only the libraries you switch on and the versions you choose, in `appsscript.json`. Generated files, library copies and downloaded versions
+In the project, only the libraries, advanced services and versions you choose, in `appsscript.json`. Generated files, library copies and downloaded versions
 are in the plugin's own folder. An `extends` line points to that folder on this computer: don't commit it.
 
 ## Development

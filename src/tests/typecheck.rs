@@ -1,6 +1,7 @@
 use openidea_plugin::{Position, Severity};
 
 use crate::typecheck::{Checker, parts};
+use crate::services::Service;
 use crate::versions::parse_services;
 
 const PATH: &str = "/work/script/Kode.js";
@@ -89,6 +90,7 @@ fn long_requests_are_cut_at_characters() {
 #[test]
 fn services_of_the_manifest() {
     let text = r#"{"dependencies":{"enabledAdvancedServices":[{"userSymbol":"Sheets","serviceId":"sheets"}]}}"#;
-    assert_eq!(parse_services(text), ["Sheets"]);
-    assert_eq!(parse_services("{"), Vec::<String>::new());
+    let sheets = Service { symbol: "Sheets".into(), id: "sheets".into(), version: String::new() };
+    assert_eq!(parse_services(text), [sheets]);
+    assert!(parse_services("{").is_empty());
 }

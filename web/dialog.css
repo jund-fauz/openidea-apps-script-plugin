@@ -303,6 +303,16 @@ td svg {
   background: var(--openidea-bg-selected);
 }
 
+/* A table whose cells have fields */
+.controls td {
+  height: 32px;
+}
+
+.controls td > input[type="text"],
+.controls td > select {
+  width: 100%;
+}
+
 /* ---- The tree of files ---- */
 
 .node {

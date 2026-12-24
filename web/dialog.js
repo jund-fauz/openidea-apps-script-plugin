@@ -317,6 +317,8 @@ const dialogs = {
         row(base, project ? el("span", { class: "good", textContent: "Installed" }) : null),
         "Library versions:",
         row("Taken from appsscript.json, downloaded with clasp", button("Set Up clasp...", () => send("clasp"), { disabled: !project })),
+        "Advanced services:",
+        row("Google APIs the script uses, in appsscript.json", button("Advanced Services...", () => send("services"), { disabled: !project })),
         "TypeScript type checking:",
         row(mode, button("Checks and Hints...", () => send("checks"))),
       ),
@@ -603,6 +605,87 @@ const dialogs = {
       el("div", { class: "framed fill" }, list.node),
       auto.node,
       ...footer(ok("OK", use), button("Cancel", close)),
+    ];
+  },
+
+  /** Google's advanced services, like Services in the Apps Script editor. */
+  services({ services }) {
+    const wait = () => {
+      problem.textContent = "";
+      primary.disabled = true;
+      send("save-services", { services });
+    };
+    // keys that move in a field must not move in the table
+    const own = { keydown: (e) => e.key !== "Enter" && e.stopPropagation() };
+    const switchTo = (item, on) => {
+      item.on = on;
+      item.draw(on);
+      count();
+    };
+    const list = table({
+      label: "Advanced Google services",
+      columns: [["", "36px"], ["Service"], ["Version", "150px"], ["Identifier", "210px"]],
+      items: [],
+      cells: (item) => {
+        const box = el("input", {
+          type: "checkbox",
+          tabIndex: -1,
+          "aria-label": `Use ${item.title}`,
+          on: { change: (e) => switchTo(item, e.target.checked) },
+        });
+        const version = el(
+          "select",
+          { "aria-label": `Version of ${item.title}`, on: { ...own, change: (e) => (item.version = e.target.value) } },
+          ...item.versions.map((v) => el("option", { value: v, textContent: v })),
+        );
+        version.value = item.version;
+        const name = el("input", {
+          type: "text",
+          value: item.symbol,
+          spellcheck: false,
+          "aria-label": `Identifier of ${item.title}`,
+          on: { ...own, input: (e) => (item.symbol = e.target.value) },
+        });
+        item.draw = (on) => {
+          box.checked = on;
+          version.disabled = name.disabled = !on;
+        };
+        item.draw(item.on);
+        return [box, el("span", { title: item.id }, item.title), version, name];
+      },
+      empty: "No such service",
+      keys: { " ": () => list.get() >= 0 && switchTo(shown[list.get()], !shown[list.get()].on) },
+    });
+    list.node.classList.add("fill", "controls");
+    let shown = [];
+    const draw = () => {
+      const words = filter.value.trim().toLowerCase();
+      shown = services.filter((s) => `${s.title} ${s.id} ${s.symbol}`.toLowerCase().includes(words));
+      list.set(shown);
+    };
+    const filter = el("input", {
+      type: "text",
+      placeholder: "Filter",
+      "aria-label": "Filter",
+      spellcheck: false,
+      autofocus: true,
+      on: { input: draw },
+    });
+    const chosen = el("span", { class: "grey", role: "status" });
+    const count = () => (chosen.textContent = `${services.filter((s) => s.on).length} enabled`);
+    answers = { problem: () => (primary.disabled = false) };
+    // the enabled ones first, where they stay while this is open
+    services.sort((a, b) => b.on - a.on || a.title.localeCompare(b.title));
+    draw();
+    count();
+    return [
+      row(filter, chosen),
+      list.node,
+      row(
+        text("A script with a Google Cloud project of its own also needs the API enabled there.", "grey"),
+        link("About advanced services", () => send("about-services")),
+      ),
+      ...footer(ok("OK", wait), button("Cancel", close)),
     ];
   },
 
