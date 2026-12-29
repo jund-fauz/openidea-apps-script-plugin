@@ -103,6 +103,17 @@ fn parameters_are_written_as_they_are_meant() {
 }
 
 #[test]
+fn bundled_packages_do_not_make_a_library_a_module() {
+    let code = "(function (g) { if (typeof module !== 'undefined' && module.exports) { module.exports = 1 }
+Object.defineProperty(exports, 'a', { value: 1 }); exports.b = 1; exports['c'] = 1; g.module = { exports } })(this)
+function f() {}";
+    let (source, _) = generated(&Fixture::master(code));
+    let wanted = "typeof module !== 'undefined' && (module).exports) { (module).exports = 1 }
+Object.defineProperty((exports), 'a', { value: 1 }); (exports).b = 1; (exports)['c'] = 1; g.module = { exports } })(this)";
+    assert!(source.contains(wanted), "{source}");
+}
+
+#[test]
 fn unchanged_globals_are_constants() {
     let code = "var A = 'a', B = 'b'\nvar C = 'c'\nvar D = 'd'\nvar E = 'e', F\nvar G = 'g'\nvar H = 'h'
 C += 1;\n[D] = [1]\nfunction f(A) { A = 1; if (!G) var I = 1 }";

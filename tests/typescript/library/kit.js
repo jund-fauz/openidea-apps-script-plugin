@@ -93,3 +93,9 @@ function change() { Changed = 'B' }
 function partly(first, second, ...others) { return second }
 /** @param {string} first */
 var partlyArrow = (first, second) => second
+
+// as bundled packages such as big.js do
+;(function (root) {
+  if (typeof module !== 'undefined' && module.exports) module.exports = root
+  else if (typeof exports !== 'undefined') exports.root = root
+})(this)

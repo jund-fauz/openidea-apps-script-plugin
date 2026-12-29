@@ -20,6 +20,7 @@
 
 ## TypeScript
 
+- **Satu `module.exports` atau `exports.x` di mana pun dalam berkas `.js` membuat seluruh berkas jadi modul CommonJS**, juga di dalam IIFE. Global `MASTER` hilang dan semua hasil impor library bertipe `any`, tanpa error. Terjadi saat library memuat big.js (`0_Big.js`). `typings.rs` dan `checker.cjs` menulisnya sebagai `(module).exports`, yang tidak dikenali TypeScript sebagai CommonJS.
 - Tanpa `jsconfig.json`, vtsls memakai `moduleDetection: "force"`: global tidak dibagi antar berkas.
 - Pada berkas JS, completion TypeScript juga berisi semua kata di berkas itu (`kind: "warning"`); saring saat membandingkan hasil di tes.
 - Parameter callback pada receiver union (`A[] | B[]`) bertipe `any`.

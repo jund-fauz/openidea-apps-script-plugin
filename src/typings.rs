@@ -152,7 +152,9 @@ fn is_written(file: &File, ident: Id) -> bool {
 /// - `@template` of a class belongs to the class, also after a `@typedef` in the same comment;
 /// - a class that writes `this[key]` has members of any name;
 /// - a global `var` that is never changed is a constant, whose value is its type;
-/// - parameters without a documented type are optional, also next to documented ones.
+/// - parameters without a documented type are optional, also next to documented ones;
+/// - `module.exports` and `exports` don't make a script a module, whose names nobody else would see. Bundled packages
+///   write them for Node.js, after checking that they exist.
 ///
 /// A method that repeats `@template T` of its class means that one, as WebStorm reads it.
 /// Classes that extend `Array<T>` also get the methods that return the class itself.
@@ -193,6 +195,9 @@ fn corrected(world: World<'_>, file: &File, constants: &HashSet<&str>) -> String
                     edits.push((start, start + "var".len(), "const".into()));
                 }
             }
+            Kind::Ident(name) if is_common_js(t, id, name) => {
+                edits.push((node.start as usize, node.end as usize, format!("({name})")));
+            }
             _ => {}
         }
     }
@@ -202,6 +207,16 @@ fn corrected(world: World<'_>, file: &File, constants: &HashSet<&str>) -> String
         out.replace_range(start..end, &text);
     }
     out
+}
+
+/// True for `module` and `exports` where TypeScript takes them for those of a CommonJS module. It doesn't in parentheses.
+fn is_common_js(t: &Tree, ident: Id, name: &str) -> bool {
+    matches!(name, "module" | "exports")
+        && t.parent(ident).is_some_and(|parent| match t.kind(parent) {
+            Kind::Dot { object, .. } | Kind::Index { object, .. } => *object == ident,
+            Kind::Call { args, .. } => args.contains(&ident),
+            _ => false,
+        })
 }
 
 /// The class whose objects `assignment` gives a member only known at run time: `this[key] = value`, as wrappers of plain

@@ -52,6 +52,12 @@ class MObject {
  * @return {MObject}
  */
 function initObject(object = {}) { return new MObject(object) }`)
+const bundled = put('bundled.js', `;(function (root) {
+  if (typeof module !== 'undefined' && module.exports) module.exports = root
+  else if (typeof exports !== 'undefined') exports.root = root
+})(this)
+/** @return {MText} */
+function initBundled() { return initText() }`)
 const child = spawn(process.execPath, [`${assets}/start-checker.cjs`, `${assets}/checker.cjs`, ...process.argv.slice(2)])
 child.stderr.pipe(process.stderr)
 const waiting = new Map()
@@ -64,7 +70,7 @@ let id = 0, failed = 0
 async function check(name, code, wanted, {strict = false, other, services = [], retyped = {}} = {}) {
   const file = `${dir}/Code${++id}.js`, overlays = {[file]: code}
   if (other) overlays[`${dir}/Other.js`] = other
-  const request = {id, file, project: Object.keys(overlays), types: [types, `${assets}/es2025.d.ts`], libraries: [{name: 'MASTER', files: [master]}], services, retyped, strict, overlays}
+  const request = {id, file, project: Object.keys(overlays), types: [types, `${assets}/es2025.d.ts`], libraries: [{name: 'MASTER', files: [master, bundled]}], services, retyped, strict, overlays}
   const answer = await new Promise(done => { waiting.set(id, done); child.stdin.write(JSON.stringify(request) + '\n') })
   const found = answer.error ?? answer.diagnostics.map(d => `${d.warning ? 'warning ' : ''}TS${d.code}:${code.slice(d.start, d.end)}`)
   const ok = JSON.stringify(found) === JSON.stringify(wanted)
@@ -88,6 +94,7 @@ async function check(name, code, wanted, {strict = false, other, services = [], 
     ['TS2339:nope', 'TS2304:missing'])
   await check('members of other classes', "class Fixed { fill(key) { this['a'] = 1; function f() { this[key] = 1 }; ({ g() { this[key] = 1 } }) } static make(key) { this[key] = 1 } }\nnew Fixed().other\nclass Items extends Array { put(i) { this[i] = 1 } }\nnew Items().other",
     ['TS2339:other', 'TS2339:other'])
+  await check('a package bundled for Node.js in a library', 'MASTER.initBundled().upper()\nMASTER.initBundled().lower()', ['TS2339:lower'])
   await check('import of a library global', 'const { initText, merge } = MASTER\ninitText().upper()', [])
   await check('flattened rest', "MASTER.add()\nMASTER.add({ rows: 1 }, [{ rows: 2 }])\nMASTER.add({ rows: 'x' })", ['TS2322:rows'])
   await check('string enums', "MASTER.merge(MASTER.MergeAll)\nMASTER.merge('MERGE_ROWS')\nMASTER.merge('OTHER')\nlet type = MASTER.MergeAll\ntype = MASTER.MergeRows\n/** @param {Left|Right} side */\nfunction move(side) {}\nmove('Left')\nmove('Down')",

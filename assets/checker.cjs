@@ -140,6 +140,14 @@ function hasUnknownMembers(node) {
   return found
 }
 
+/** Whether TypeScript takes [node] for the `module` or `exports` of a CommonJS module. It doesn't in parentheses. */
+function isCommonJs(node) {
+  if (!ts.isIdentifier(node) || node.text !== 'module' && node.text !== 'exports') return false
+  const parent = node.parent
+  return (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === node ||
+    ts.isCallExpression(parent) && parent.arguments.includes(node)
+}
+
 /**
  * Changes to the text TypeScript reads, so it understands code as Apps Script developers and WebStorm do:
  * - `@param {T} items` of `...items` is the type of each argument, where TypeScript reads it as that of the whole array,
@@ -147,6 +155,7 @@ function hasUnknownMembers(node) {
  * - `@template` of a class belongs to the class, also after a `@typedef` in the same comment;
  * - a class that writes `this[key]` has members of any name;
  * - a global `var` that is never changed is a constant, so `var MergeAll = 'MERGE_ALL'` keeps its value as its type;
+ * - with [isLibrary], `module.exports` and `exports` don't make a script a module, whose names nobody else would see;
  * - with [isLibrary], parameters without a documented type stay optional in the library's declarations.
  */
 function findEdits(source, constants, isLibrary) {
@@ -159,6 +168,7 @@ function findEdits(source, constants, isLibrary) {
       const template = text.indexOf('@template')
       if (template > 0 && /@(typedef|callback)\b/.test(text.slice(0, template))) insert(comment.pos + template, '*/ /** ')
     }
+    if (isLibrary && isCommonJs(node)) { insert(node.getStart(source), '('); insert(node.end, ')') }
     if (ts.isClassDeclaration(node) && hasUnknownMembers(node)) insert(node.members.pos, ' [key: string]: any;')
     if (!ts.isParameter(node)) return
     if (node.dotDotDotToken) {
