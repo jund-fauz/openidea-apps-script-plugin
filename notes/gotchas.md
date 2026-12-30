@@ -13,6 +13,7 @@
 - **Proses plugin selalu jalan di folder proyek.** Alat yang harus menulis ke tempat lain perlu diarahkan lewat argumennya (clasp: `-P <berkas konfigurasi>`, `rootDir` relatif ke berkas itu).
 - **Program yang dipasang setelah izinnya diberikan gagal dengan "was not found on PATH when this permission was allowed"**, bukan `NotFound`. Izinnya harus dilepas lalu dipilih lagi.
 - **`host::watch_paths` tidak rekursif** dan mengganti daftar sebelumnya; maksimal 32 path.
+- **`host::run_command` menahan seluruh plugin sampai programnya selesai**, termasuk completion. Pekerjaan berkala memakai `host::start` dan dibaca dari timer. Di MockHost, proses `host::start` baru selesai setelah `child.wait` dengan batas di atas 0 ms; `poll` saja tidak pernah memberi `status`.
 
 ## Parser oxc 0.163
 

@@ -13,8 +13,9 @@ Google Apps Script support, switched on per project. The successor of the abando
    Apps Script types and each library on their own.
 
 The libraries in `appsscript.json` are imported by themselves, under the names your scripts call them: the version it
-names, or the latest code (HEAD), which is downloaded again in every session. **Import Libraries from appsscript.json**
-downloads the latest code now, and brings back libraries you removed or switched off. **Change Library Version...** picks
+names, or the latest code (HEAD). While you work on scripts, HEAD is downloaded again in the background, at most every 5
+minutes, and read again only if it changed; **Refresh HEAD Libraries** does that now. **Import Libraries from appsscript.json**
+also downloads the latest code, and brings back libraries you removed or switched off. **Change Library Version...** picks
 another version, or HEAD, and writes it to `appsscript.json`. The old version is used until the new one is downloaded.
 
 Switching on a library that `appsscript.json` doesn't list adds it there: choose the version, or HEAD. The script ID comes

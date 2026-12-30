@@ -16,8 +16,8 @@ const CAPABILITIES: [&str; 9] = [
     "project.structure",
 ];
 const TYPES: &str = "node_modules/@types/google-apps-script";
-const COMMANDS: [&str; 16] = [
-    "advanced-services",
+const COMMANDS: [&str; 17] = [
+    "advanced-services", "refresh-head",
     "enable", "disable", "manage", "import-library", "configure", "optimize-imports",
     "toggle-library", "open-folder", "show-permissions", "show-settings",
     "change-version", "set-up-clasp", "toggle-base", "retry-versions", "show-targets",
@@ -892,6 +892,98 @@ fn the_latest_code_is_downloaded_once_per_session_and_on_import() {
     let runs = host.process_runs().len();
     download(&mut main, &host);
     assert_eq!(host.process_runs().len(), runs + 1);
+}
+
+const HEAD_CODE: &str = "/openidea/plugin-data/mock/files/versions/1abc_D-e/head/Code.js";
+
+/// A project with MASTER on HEAD, downloaded, and a script that calls what its code has now and later.
+fn on_head(host: &MockHost) -> (Main, String) {
+    with_clasp(host);
+    host.add_file("appsscript.json", &head_manifest());
+    host.add_external_file(HEAD_CODE, "function first() {}");
+    let mut main = Main::default();
+    run(&mut main, host, "enable", None);
+    download(&mut main, host);
+    let path = open(&mut main, host, "Kode.js", "first()\nsecond()");
+    assert_eq!(messages(host, &path), ["Function 'first' is not imported from library MASTER"]);
+    (main, path)
+}
+
+fn minutes(count: u64) -> std::time::Duration {
+    std::time::Duration::from_secs(count * 60)
+}
+
+#[test]
+fn old_head_code_is_downloaded_again_while_scripts_are_used() {
+    let host = host();
+    let (mut main, path) = on_head(&host);
+    host.add_external_file(HEAD_CODE, "function second() {}");
+    main.age(minutes(4));
+    event(&mut main, &host, Event::EditorFocused(Some(path.clone())));
+    assert!(!host.timers().contains_key("refresh"));
+    main.age(minutes(1));
+    event(&mut main, &host, Event::EditorFocused(Some(format!("{ROOT}/notes.md"))));
+    assert!(!host.timers().contains_key("refresh"));
+    event(&mut main, &host, Event::EditorFocused(Some(path.clone())));
+    assert!(host.timers().contains_key("refresh"));
+
+    let runs = host.process_runs().len();
+    let told = titles(&host).len();
+    event(&mut main, &host, Event::Timer("refresh".into()));
+    // clasp runs, and the old code is used meanwhile
+    assert_eq!(messages(&host, &path), ["Function 'first' is not imported from library MASTER"]);
+    event(&mut main, &host, Event::Timer("refresh".into()));
+    assert_eq!(messages(&host, &path), ["Function 'second' is not imported from library MASTER"]);
+    // not the call that waits for clasp, and nothing to read for the user
+    assert_eq!(host.process_runs().len(), runs);
+    assert_eq!(titles(&host).len(), told);
+    assert!(library_has(&host, "second"));
+}
+
+#[test]
+fn head_code_is_refreshed_on_request() {
+    let host = host();
+    let (mut main, path) = on_head(&host);
+    assert!(menu_has(&host, "Refresh HEAD Libraries"));
+    let refresh = |main: &mut Main| {
+        run(main, &host, "refresh-head", None);
+        event(main, &host, Event::Timer("refresh".into()));
+        event(main, &host, Event::Timer("refresh".into()));
+        last_in_project(&host).notification.body
+    };
+    assert_eq!(refresh(&mut main), "MASTER is up to date.");
+    host.add_external_file(HEAD_CODE, "function second() {}");
+    assert_eq!(refresh(&mut main), "MASTER was updated.");
+    assert_eq!(messages(&host, &path), ["Function 'second' is not imported from library MASTER"]);
+}
+
+#[test]
+fn a_failed_refresh_is_told_once_and_keeps_the_code() {
+    let host = host();
+    let (mut main, path) = on_head(&host);
+    let host = host.with_capabilities(&["project.read", "editor.read", "storage", "events", "project.structure"]);
+    let told = host.project_notifications().len();
+    for _ in 0..2 {
+        main.age(minutes(5));
+        event(&mut main, &host, Event::EditorFocused(Some(path.clone())));
+        event(&mut main, &host, Event::Timer("refresh".into()));
+    }
+    assert_eq!(host.project_notifications().len(), told + 1);
+    let body = last_in_project(&host).notification.body;
+    assert!(body.starts_with("MASTER HEAD: the plugin is not allowed to run clasp."), "{body}");
+    assert_eq!(messages(&host, &path), ["Function 'first' is not imported from library MASTER"]);
+}
+
+#[test]
+fn only_head_libraries_are_refreshed() {
+    let host = host();
+    with_clasp(&host);
+    let mut main = enabled(&host);
+    download(&mut main, &host);
+    assert!(!menu_has(&host, "Refresh HEAD Libraries"));
+    run(&mut main, &host, "refresh-head", None);
+    assert!(said(&host, "Apps Script", "No active library of this project is downloaded from HEAD"));
+    assert!(!host.timers().contains_key("refresh"));
 }
 
 #[test]

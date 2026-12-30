@@ -1,8 +1,10 @@
 //! The libraries `appsscript.json` names, downloaded with clasp to the plugin's folder and shared
 //! by all projects. A version in Apps Script never changes, so it is downloaded once; the latest
-//! code (HEAD, `None`) is downloaded again in every session.
+//! code (HEAD, `None`) is downloaded again in every session, and by a `Refresh` while it is in use.
 
-use openidea_plugin::host::Command;
+use std::time::{Duration, Instant};
+
+use openidea_plugin::host::{Child, Command};
 use openidea_plugin::{Error, Project, Range, TextEdit, host, text};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -13,6 +15,7 @@ use crate::services::Service;
 pub const MANIFEST: &str = "appsscript.json";
 pub const CLASP_FILE: &str = ".clasp.json";
 const MIN_CLASP: u32 = 3;
+const MAX_REFRESH: Duration = Duration::from_secs(60);
 
 /// A library listed in `appsscript.json`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -407,17 +410,32 @@ pub fn failure(output: &str) -> Problem {
     }
 }
 
-fn run(project: &Project, args: &[&str]) -> Result<String, Problem> {
-    match host::run_command(&Command::new("clasp").args(args), Some(project), None) {
-        Ok(out) if out.status == Some(0) => Ok(out.stdout),
-        Ok(out) => Err(failure(if out.stderr.trim().is_empty() { &out.stdout } else { &out.stderr })),
-        Err(Error::Denied(_)) => Err(Problem::NotAllowed),
-        Err(Error::NotFound(_)) => Err(Problem::Missing),
-        // allowed while it wasn't installed
-        Err(e) if e.to_string().contains("was not found on PATH") => Err(Problem::Missing),
-        Err(e) if e.to_string().contains("timed out") => Err(Problem::Failed("clasp did not answer in time".into())),
-        Err(e) => Err(Problem::Failed(e.to_string())),
+fn finished(status: Option<i32>, stdout: String, stderr: &str) -> Result<String, Problem> {
+    match status {
+        Some(0) => Ok(stdout),
+        _ => Err(failure(if stderr.trim().is_empty() { &stdout } else { stderr })),
     }
+}
+
+fn not_run(error: &Error) -> Problem {
+    let text = error.to_string();
+    match error {
+        Error::Denied(_) => Problem::NotAllowed,
+        Error::NotFound(_) => Problem::Missing,
+        // allowed while it wasn't installed
+        _ if text.contains("was not found on PATH") => Problem::Missing,
+        _ if text.contains("timed out") => too_slow(),
+        _ => Problem::Failed(text),
+    }
+}
+
+fn too_slow() -> Problem {
+    Problem::Failed("clasp did not answer in time".into())
+}
+
+fn run(project: &Project, args: &[&str]) -> Result<String, Problem> {
+    let out = host::run_command(&Command::new("clasp").args(args), Some(project), None).map_err(|e| not_run(&e))?;
+    finished(out.status, out.stdout, &out.stderr)
 }
 
 /// Whether clasp is there, recent enough, and logged in.
@@ -475,30 +493,88 @@ pub fn read(script_id: &str, version: Option<u32>) -> Option<Sources> {
     serde_json::from_str::<Snapshot>(&text).ok().map(|s| s.files)
 }
 
+fn not_saved(e: Error) -> Problem {
+    Problem::Failed(format!("cannot save the library: {e}"))
+}
+
 /// Downloads a version, or the latest code in place of what was there.
 pub fn download(project: &Project, script_id: &str, version: Option<u32>) -> Result<(), Problem> {
-    let failed = |e: Error| Problem::Failed(format!("cannot save the library: {e}"));
-    let folder = slashes(&host::fs::plugin_dir().map_err(failed)?);
+    let args = pull_args(script_id, version)?;
+    run(project, &args.iter().map(String::as_str).collect::<Vec<_>>())?;
+    store(script_id, version).map(drop)
+}
+
+/// What clasp is run with to download a version.
+fn pull_args(script_id: &str, version: Option<u32>) -> Result<Vec<String>, Problem> {
+    let folder = slashes(&host::fs::plugin_dir().map_err(not_saved)?);
     // Processes run in the project, so clasp is told where to write by a project file of its own.
     // It makes the folders, which a plugin can't.
     let tag = tag(version);
     let target = format!("versions/{script_id}/{tag}");
     let config = format!("{folder}/clasp.{script_id}.{tag}.json");
     let text = json!({ "scriptId": script_id, "rootDir": target }).to_string();
-    host::fs::write_file(&config, &text).map_err(failed)?;
+    host::fs::write_file(&config, &text).map_err(not_saved)?;
     let mut args = vec!["-P", &config, "pull", "--json"];
     match version {
         Some(_) => args.extend(["--versionNumber", &tag]),
         // files that are gone from the library must not stay from the last download
         None => args.extend(["--deleteUnusedFiles", "--force"]),
     }
-    run(project, &args)?;
-    let mut files = env::read_folder(&format!("{folder}/{target}")).map_err(failed)?;
+    Ok(args.into_iter().map(str::to_owned).collect())
+}
+
+/// Keeps what clasp downloaded. False if it is what was there already.
+fn store(script_id: &str, version: Option<u32>) -> Result<bool, Problem> {
+    let folder = slashes(&host::fs::plugin_dir().map_err(not_saved)?);
+    let mut files = env::read_folder(&format!("{folder}/versions/{script_id}/{}", tag(version))).map_err(not_saved)?;
     files.retain(|(path, _)| env::is_script(path));
     if files.is_empty() {
         return Err(Problem::Failed("clasp downloaded no scripts".into()));
     }
+    files.sort();
+    let before = read(script_id, version).map(|mut files| {
+        files.sort();
+        files
+    });
+    if before.as_ref() == Some(&files) {
+        return Ok(false);
+    }
     let text = serde_json::to_string(&Snapshot { files }).map_err(|e| Problem::Failed(e.to_string()))?;
     let path = snapshot_path(script_id, version).ok_or_else(|| Problem::Failed("no plugin folder".into()))?;
-    host::fs::write_file(&path, &text).map_err(failed)
+    host::fs::write_file(&path, &text).map_err(not_saved)?;
+    Ok(true)
+}
+
+/// A download of a library's latest code that runs while the plugin does other things.
+pub struct Refresh {
+    script_id: String,
+    child: Child,
+    stdout: String,
+    stderr: String,
+    started: Instant,
+}
+
+impl Refresh {
+    pub fn start(project: &Project, script_id: &str) -> Result<Self, Problem> {
+        let command = Command::new("clasp").args(pull_args(script_id, None)?);
+        let child = host::start(&command, Some(project)).map_err(|e| not_run(&e))?;
+        let (stdout, stderr) = Default::default();
+        Ok(Self { script_id: script_id.to_owned(), child, stdout, stderr, started: Instant::now() })
+    }
+
+    /// `None` while clasp still runs, then whether the code is different from what was there.
+    pub fn poll(&mut self) -> Option<Result<bool, Problem>> {
+        let chunk = match self.child.wait(1) {
+            Ok(chunk) => chunk,
+            Err(e) => return Some(Err(not_run(&e))),
+        };
+        self.stdout += &chunk.stdout;
+        self.stderr += &chunk.stderr;
+        if chunk.status.is_none() {
+            // dropping it ends clasp
+            return (self.started.elapsed() > MAX_REFRESH).then(|| Err(too_slow()));
+        }
+        let done = finished(chunk.status, std::mem::take(&mut self.stdout), &self.stderr);
+        Some(done.and_then(|_| store(&self.script_id, None)))
+    }
 }

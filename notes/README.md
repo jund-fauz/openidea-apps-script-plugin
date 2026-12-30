@@ -14,7 +14,7 @@
 | [0002](decisions/0002-tipe-dibawa-plugin.md) | Tipe Apps Script dibawa plugin | Berlaku; setting folder tipe dihapus oleh 0006 |
 | [0003](decisions/0003-versi-library-dan-sambungan-otomatis.md) | Versi library dari `appsscript.json`, dan tipe tersambung otomatis | Berlaku; sumber library diubah oleh 0005, `jsconfig.json` diganti oleh 0006, pengaturan dan Set Up clasp oleh 0009 |
 | [0004](decisions/0004-id-publisher-jund-fauz.md) | ID plugin memakai publisher `jund-fauz` | Berlaku |
-| [0005](decisions/0005-import-dari-appsscript-json.md) | Library diimpor dari `appsscript.json`, tanpa memilih folder | Berlaku; Enable diubah oleh 0010 |
+| [0005](decisions/0005-import-dari-appsscript-json.md) | Library diimpor dari `appsscript.json`, tanpa memilih folder | Berlaku; Enable diubah oleh 0010, unduhan HEAD oleh 0024 |
 | [0006](decisions/0006-library-skrip-lewat-api.md) | Tipe dan library lewat API library skrip, tanpa `jsconfig.json` | Berlaku |
 | [0007](decisions/0007-schema-dari-paket-jsr.md) | Tipe bawaan ditambah schema dari `@jund-fauz/google-apps-script-types` | Berlaku |
 | [0008](decisions/0008-cek-tipe-dengan-compiler-typescript.md) | Cek tipe dengan compiler TypeScript di proses Node.js | Berlaku |
@@ -33,9 +33,11 @@
 | [0021](decisions/0021-number-untuk-method-string.md) | Number untuk method string bawaan JavaScript hanya peringatan | Berlaku |
 | [0022](decisions/0022-plugin-webstorm-ditinggalkan.md) | Plugin WebStorm ditinggalkan, fokus ke OpenIDEA | Berlaku |
 | [0023](decisions/0023-tipe-dari-paket-pengguna.md) | Tipe layanan lanjutan dari paket pengguna | Berlaku |
+| [0024](decisions/0024-head-diunduh-ulang-selama-dipakai.md) | HEAD diunduh ulang di latar belakang selama dipakai | Berlaku |
 
 ## Jurnal
 
+- [2026-12-30](journal/2026-12-30.md): HEAD diunduh ulang di latar belakang, 0.8.0-dev.17
 - [2026-12-29](journal/2026-12-29.md): library yang memuat big.js tidak lagi bertipe `any`, 0.8.0-dev.16
 - [2026-12-24](journal/2026-12-24.md): key hasil `initObject` tidak lagi error, 0.8.0-dev.8; objek kelas sebagai argumen string, 0.8.0-dev.9; mencentang library menambahkannya ke `appsscript.json`, 0.8.0-dev.10; nomor `-dev.N`; fungsi ES2025 dan sintaks ES2020, 0.8.0-dev.11; layanan lanjutan Google, 0.8.0-dev.12; number untuk method string, 0.8.0-dev.14; tipe dari paket pengguna, 0.8.0-dev.15; plugin WebStorm ditinggalkan
 - [2026-12-23](journal/2026-12-23.md): import dari `appsscript.json`, 0.6.0; ikon plugin, 0.7.0; tanpa `jsconfig.json`, 0.8.0-dev.1; schema dari paket JSR, 0.8.0-dev.2; cek tipe dengan compiler TypeScript, 0.8.0-dev.5; dialog, perilaku dan tipe seperti plugin WebStorm, 0.8.0-dev.6; sisa dialog dan tipe, 0.8.0-dev.7

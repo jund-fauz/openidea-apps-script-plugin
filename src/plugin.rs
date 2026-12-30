@@ -1,6 +1,6 @@
 //! The plugin itself: events in, published problems and status items out, and the commands.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -17,7 +17,7 @@ use crate::model::{Edit, File, Library, World};
 use crate::services::Service;
 use crate::typecheck::{self, Checker, Mode};
 use crate::typings;
-use crate::versions::{self, Dependency, Problem};
+use crate::versions::{self, Dependency, Problem, Refresh};
 use crate::{checks, completion, hints, hover, imports, services, suppress, syntax};
 
 mod dialogs;
@@ -31,6 +31,7 @@ const MAX_MENU: usize = 64;
 const START: &str = "start";
 const VERSIONS: &str = "versions";
 const TYPES: &str = "types";
+const REFRESH: &str = "refresh";
 const PROBLEMS: &str = "problems";
 /// With the project's key: shows the status in a window whose libraries another one downloads.
 const STATUS_TIMER: &str = "status.";
@@ -39,6 +40,9 @@ const START_DELAY_MS: u32 = 250;
 const TYPE_DELAY_MS: u32 = 300;
 const PROBLEMS_DELAY_MS: u32 = 1000;
 const STATUS_DELAY_MS: u32 = 1000;
+const REFRESH_DELAY_MS: u32 = 500;
+/// How old the latest code of a library gets while its project is worked on.
+const HEAD_AGE: Duration = Duration::from_secs(5 * 60);
 /// How long files are checked at a time: meanwhile completion has to wait.
 const PROBLEMS_SLICE: Duration = Duration::from_millis(40);
 /// The host watches at most 32 paths.
@@ -83,8 +87,15 @@ pub struct Main {
     libraries: BTreeMap<String, Rc<Library>>,
     /// The libraries in the `appsscript.json` of each project that was looked at.
     manifests: BTreeMap<String, Vec<Dependency>>,
-    /// Script ids whose latest code was downloaded in this session.
-    fresh: BTreeSet<String>,
+    /// Script ids whose latest code was downloaded in this session, and when.
+    fresh: BTreeMap<String, Instant>,
+    /// Libraries whose latest code is downloaded again, after `refreshing`: project and library.
+    refreshes: VecDeque<(String, Dependency)>,
+    refreshing: Option<(String, Dependency, Refresh)>,
+    /// When that was last started by itself, so that a failing clasp isn't on every change.
+    refreshed: Option<Instant>,
+    /// The project whose user asked for it, and what was done since.
+    asked: Option<(String, Vec<String>)>,
     /// Failed downloads already shown, by project, so that the same one isn't on every change.
     reported: BTreeMap<String, BTreeSet<String>>,
     /// Folders outside the projects that are watched, by project.
@@ -854,6 +865,9 @@ impl Main {
         }
         out.push(Entry::Separator);
         out.push(entry(IMPORT, "import-library"));
+        if !self.on_head(root).is_empty() {
+            out.push(entry("Refresh HEAD Libraries", "refresh-head"));
+        }
         out.push(entry("Advanced Google Services...", "advanced-services"));
         out.push(entry("Configure Apps Script Environment...", "configure"));
         out
@@ -886,6 +900,127 @@ impl Main {
         listed.filter(|d| configs.iter().any(|l| l.name == d.name)).cloned().collect()
     }
 
+    /// The active libraries of the project that are on HEAD, without attached files.
+    fn on_head(&self, root: &str) -> Vec<Dependency> {
+        let Some(state) = self.projects.get(root) else { return Vec::new() };
+        let is_used = |l: &Dependency| l.version.is_none() && state.config.active.contains(&l.name) && !has_files(&l.name);
+        self.managed(root).into_iter().filter(is_used).collect()
+    }
+
+    /// Downloads the latest code that is too old by now, in the background.
+    fn refresh_old(&mut self, root: &str) {
+        let is_old = |at: &Instant| at.elapsed() >= HEAD_AGE;
+        // this is on every change, so what is cheap comes first
+        if !self.fresh.values().any(is_old) || self.refreshed.is_some_and(|at| !is_old(&at)) {
+            return;
+        }
+        // one that was never downloaded has had its message
+        let old: Vec<_> =
+            self.on_head(root).into_iter().filter(|l| self.fresh.get(&l.script_id).is_some_and(is_old)).collect();
+        if !old.is_empty() {
+            self.refreshed = Some(Instant::now());
+            self.queue_refreshes(root, old);
+        }
+    }
+
+    /// Downloads the latest code now, because the user asks for it.
+    fn refresh_head(&mut self, project: &Project) -> Result<(), Error> {
+        let root = root_of(project)?;
+        let libraries = self.on_head(&root);
+        if libraries.is_empty() {
+            let message = "No active library of this project is downloaded from HEAD. Libraries on a numbered version don't change, and those with attached files use these.";
+            return Err(Error::Invalid(message.into()));
+        }
+        if let Some(messages) = self.reported.get_mut(&root) {
+            messages.retain(|m| !libraries.iter().any(|l| m.starts_with(&format!("{} HEAD:", l.name))));
+        }
+        self.asked = Some((root.clone(), Vec::new()));
+        self.queue_refreshes(&root, libraries);
+        Ok(())
+    }
+
+    fn queue_refreshes(&mut self, root: &str, libraries: Vec<Dependency>) {
+        for library in libraries {
+            let running = self.refreshing.iter().map(|(_, l, _)| l);
+            if !running.chain(self.refreshes.iter().map(|(_, l)| l)).any(|l| l.script_id == library.script_id) {
+                self.refreshes.push_back((root.to_owned(), library));
+            }
+        }
+        let _ = host::schedule(REFRESH, START_DELAY_MS);
+    }
+
+    /// As if this much time went by since the downloads.
+    #[cfg(test)]
+    pub fn age(&mut self, by: Duration) {
+        self.fresh.values_mut().chain(&mut self.refreshed).for_each(|at| *at -= by);
+    }
+
+    /// Goes on with the downloads in the background. True if a library changed.
+    fn refresh(&mut self) -> bool {
+        let mut changed = false;
+        if let Some((root, library, mut running)) = self.refreshing.take() {
+            match running.poll() {
+                None => self.refreshing = Some((root, library, running)),
+                Some(result) => changed = self.end_refresh(&root, library, result),
+            }
+        }
+        while self.refreshing.is_none()
+            && let Some((root, library)) = self.refreshes.pop_front()
+        {
+            let Some(project) = host::project_of(&root) else { continue };
+            match Refresh::start(&project, &library.script_id) {
+                Ok(running) => self.refreshing = Some((root, library, running)),
+                Err(problem) => changed |= self.end_refresh(&root, library, Err(problem)),
+            }
+        }
+        if self.refreshing.is_some() {
+            let _ = host::schedule(REFRESH, REFRESH_DELAY_MS);
+        } else if let Some((root, done)) = self.asked.take()
+            && !done.is_empty()
+            && let Some(project) = host::project_of(&root)
+        {
+            info_in(&project, "Apps Script libraries on HEAD", &format!("{}.", done.join(", ")));
+        }
+        changed
+    }
+
+    fn end_refresh(&mut self, root: &str, library: Dependency, result: Result<bool, Problem>) -> bool {
+        let message = format!("{} HEAD: ", library.name);
+        let changed = match result {
+            Ok(changed) => {
+                self.fresh.insert(library.script_id.clone(), Instant::now());
+                if let Some(messages) = self.reported.get_mut(root) {
+                    messages.retain(|m| !m.starts_with(&message));
+                }
+                if let Some((_, done)) = &mut self.asked {
+                    done.push(format!("{} {}", library.name, if changed { "was updated" } else { "is up to date" }));
+                }
+                changed
+            }
+            Err(problem) => {
+                let message = message + problem.text();
+                if self.reported.entry(root.to_owned()).or_default().insert(message.clone())
+                    && let Some(project) = host::project_of(root)
+                {
+                    self.tell_failures(&project, root, &[(library.name.clone(), message, problem)], "refresh-head");
+                }
+                false
+            }
+        };
+        if changed {
+            // other projects may have it under another name
+            let key = format!("@{}.", library.script_id);
+            self.libraries.retain(|k, _| !k.contains(&key));
+            self.load_all();
+            for root in self.projects.keys() {
+                if let Some(project) = host::project_of(root) {
+                    let _ = project.refresh_line_markers(None);
+                }
+            }
+        }
+        changed
+    }
+
     /// Downloads the active libraries of the projects' manifests that aren't there yet.
     fn download_versions(&mut self) {
         for root in self.projects.keys().cloned().collect::<Vec<_>>() {
@@ -896,7 +1031,10 @@ impl Main {
             for library in self.managed(&root).into_iter().filter(|l| active.contains(&l.name)) {
                 let is_done = match library.version {
                     Some(_) => versions::is_downloaded(&library.script_id, library.version),
-                    None => self.fresh.contains(&library.script_id) || has_files(&library.name),
+                    None => {
+                        let is_running = self.refreshing.iter().any(|(_, l, _)| l.script_id == library.script_id);
+                        is_running || self.fresh.contains_key(&library.script_id) || has_files(&library.name)
+                    }
                 };
                 if is_done {
                     continue;
@@ -909,7 +1047,7 @@ impl Main {
                         downloaded = true;
                         self.forget(&library.name);
                         if library.version.is_none() {
-                            self.fresh.insert(library.script_id);
+                            self.fresh.insert(library.script_id, Instant::now());
                         }
                     }
                     Err(problem) => failures.push((library.name, format!("{label}: {}", problem.text()), problem)),
@@ -926,14 +1064,17 @@ impl Main {
     fn report(&mut self, project: &Project, root: &str, failures: &[(String, String, Problem)]) {
         let messages: BTreeSet<String> = failures.iter().map(|(_, message, _)| message.clone()).collect();
         let before = self.reported.insert(root.to_owned(), messages.clone()).unwrap_or_default();
-        if messages.is_subset(&before) {
-            return;
+        if !messages.is_subset(&before) {
+            self.tell_failures(project, root, failures, "retry-versions");
         }
+    }
+
+    fn tell_failures(&self, project: &Project, root: &str, failures: &[(String, String, Problem)], retry: &str) {
         let explain = |(name, message, _): &(String, String, Problem)| {
             format!("{message}. Until it can be downloaded, {}.", self.used_instead(root, name))
         };
         let body = failures.iter().map(explain).collect::<Vec<_>>().join("\n");
-        let retry = NotificationAction::new("Retry", "retry-versions");
+        let retry = NotificationAction::new("Retry", retry);
         notify_problem(project, &body, failures.iter().any(|(.., p)| p.needs_setup()), retry);
     }
 
@@ -1137,6 +1278,9 @@ impl Main {
         config.imported.clear();
         for library in &listed {
             self.fresh.remove(&library.script_id);
+            // both would write to the same folder
+            self.refreshes.retain(|(_, l)| l.script_id != library.script_id);
+            self.refreshing.take_if(|(_, l, _)| l.script_id == library.script_id);
         }
         self.manifests.insert(root.clone(), listed);
         self.import_listed(&root, &mut config, |_| true)?;
@@ -1501,6 +1645,7 @@ impl Plugin for Main {
                     self.download_versions();
                     recheck = true;
                 }
+                Event::Timer(id) if id == REFRESH => recheck |= self.refresh(),
                 Event::Timer(id) if id == TYPES => self.check_types(),
                 Event::Timer(id) if id == PROBLEMS => self.check_waiting(),
                 Event::Timer(id) if id.starts_with(dialogs::CHECK_CLASP) => {
@@ -1594,6 +1739,14 @@ impl Plugin for Main {
                 self.check(&root);
             }
         }
+        let is_used = events.iter().any(|event| match event {
+            Event::FileOpened(path) | Event::EditorFocused(Some(path)) => env::is_script(path),
+            Event::DocumentChanged(change) => env::is_script(&change.path),
+            _ => false,
+        });
+        if is_used && let Some(root) = project.as_ref().and_then(|p| root_of(p).ok()) {
+            self.refresh_old(&root);
+        }
         if let Some(project) = &project {
             self.show_status(project);
             self.watch(project);
@@ -1617,6 +1770,7 @@ impl Main {
             ("toggle-base", _) => self.toggle(&needed()?, None),
             ("manage", _) => self.manage(&needed()?, ctx),
             ("import-library", _) => self.import_libraries(&needed()?),
+            ("refresh-head", _) => self.refresh_head(&needed()?),
             ("configure", _) => self.configure(),
             ("advanced-services", _) => needed().and_then(|project| self.choose_services(&project)),
             ("change-version", name) => self.change_version(&needed()?, ctx, name),
