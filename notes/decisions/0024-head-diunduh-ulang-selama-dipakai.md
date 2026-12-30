@@ -30,4 +30,4 @@ Perubahan library di HEAD tidak terlihat sampai Import dijalankan atau OpenIDEA 
 
 ## Dampak SemVer
 
-Fitur baru, termasuk 0.8.0: 0.8.0-dev.17.
+Fitur baru, termasuk 0.9.0: 0.9.0-dev.1 (awalnya diberi nomor 0.8.0-dev.17).

@@ -37,7 +37,7 @@
 
 ## Jurnal
 
-- [2026-12-30](journal/2026-12-30.md): HEAD diunduh ulang di latar belakang, 0.8.0-dev.17
+- [2026-12-30](journal/2026-12-30.md): rilis publik 0.8.0; HEAD diunduh ulang di latar belakang, 0.9.0-dev.1
 - [2026-12-29](journal/2026-12-29.md): library yang memuat big.js tidak lagi bertipe `any`, 0.8.0-dev.16
 - [2026-12-24](journal/2026-12-24.md): key hasil `initObject` tidak lagi error, 0.8.0-dev.8; objek kelas sebagai argumen string, 0.8.0-dev.9; mencentang library menambahkannya ke `appsscript.json`, 0.8.0-dev.10; nomor `-dev.N`; fungsi ES2025 dan sintaks ES2020, 0.8.0-dev.11; layanan lanjutan Google, 0.8.0-dev.12; number untuk method string, 0.8.0-dev.14; tipe dari paket pengguna, 0.8.0-dev.15; plugin WebStorm ditinggalkan
 - [2026-12-23](journal/2026-12-23.md): import dari `appsscript.json`, 0.6.0; ikon plugin, 0.7.0; tanpa `jsconfig.json`, 0.8.0-dev.1; schema dari paket JSR, 0.8.0-dev.2; cek tipe dengan compiler TypeScript, 0.8.0-dev.5; dialog, perilaku dan tipe seperti plugin WebStorm, 0.8.0-dev.6; sisa dialog dan tipe, 0.8.0-dev.7
